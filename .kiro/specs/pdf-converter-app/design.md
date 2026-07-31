@@ -463,7 +463,7 @@ Property-based tests verify universal correctness properties using generated inp
 
 **Configuration**: Minimum 100 iterations per property.
 
-**Tag format**: `Feature: pdf-converter-app, Property {number}: {property_text}`
+**Tag format**: `Feature: pdftomd, Property {number}: {property_text}`
 
 | Property                         | Module               | Generator Strategy                                                |
 | -------------------------------- | -------------------- | ----------------------------------------------------------------- |

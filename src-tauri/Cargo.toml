@@ -1,5 +1,5 @@
 [package]
-name = "pdf-converter-app"
+name = "pdftomd"
 version = "0.1.0"
 description = "A Tauri application for converting PDF files to Markdown, HTML, or hybrid format"
 authors = ["you"]
