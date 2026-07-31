@@ -1,0 +1,361 @@
+use std::io::{BufRead, BufReader};
+use std::path::Path;
+use std::process::{Child, Command, Stdio};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde_json::Value;
+use tauri::Emitter;
+
+use crate::models::{ConversionParams, ConversionProgress, ConversionResult, ImageFormat, LogLevel, OutputFormat};
+
+/// Converts an `OutputFormat` enum variant to its CLI string representation.
+fn output_format_to_str(format: &OutputFormat) -> &'static str {
+    match format {
+        OutputFormat::Markdown => "markdown",
+        OutputFormat::Html => "html",
+        OutputFormat::Hybrid => "hybrid",
+    }
+}
+
+/// Converts an `ImageFormat` enum variant to its CLI string representation.
+fn image_format_to_str(format: &ImageFormat) -> &'static str {
+    match format {
+        ImageFormat::Png => "png",
+        ImageFormat::Jpeg => "jpeg",
+        ImageFormat::Webp => "webp",
+    }
+}
+
+/// Spawns the Python converter sidecar process with CLI arguments constructed
+/// from the given `ConversionParams`.
+///
+/// The sidecar is spawned with stdout and stderr piped so the caller can
+/// read progress output and error messages from the child process.
+///
+/// # Arguments
+/// * `params` - Conversion parameters specifying input file, format, pages, etc.
+/// * `sidecar_path` - Path to the Python converter script.
+/// * `python_path` - Path to the Python interpreter (bundled or system fallback).
+/// * `jre_path` - Path to the bundled JRE directory (set as JAVA_HOME for opendataloader-pdf).
+///
+/// # Returns
+/// A `Child` process handle on success, or an error message string on failure.
+pub fn spawn_converter(
+    params: &ConversionParams,
+    sidecar_path: &Path,
+    python_path: &Path,
+    jre_path: &Path,
+) -> Result<Child, String> {
+    let file_path = Path::new(&params.file_path);
+
+    // Construct output directory: file's parent dir + output_folder_name
+    let output_dir = file_path
+        .parent()
+        .ok_or_else(|| "Cannot determine parent directory of input file".to_string())?
+        .join(&params.output_folder_name);
+
+    let mut args: Vec<String> = Vec::new();
+
+    // Required arguments
+    args.push("--input".to_string());
+    args.push(params.file_path.clone());
+
+    args.push("--output-dir".to_string());
+    args.push(output_dir.to_string_lossy().to_string());
+
+    args.push("--format".to_string());
+    args.push(output_format_to_str(&params.output_format).to_string());
+
+    // Optional: page range
+    if let Some(ref page_range) = params.page_range {
+        args.push("--pages".to_string());
+        args.push(page_range.clone());
+    }
+
+    // Optional: password
+    if let Some(ref password) = params.password {
+        args.push("--password".to_string());
+        args.push(password.clone());
+    }
+
+    // Image format and quality
+    args.push("--image-format".to_string());
+    args.push(image_format_to_str(&params.image_format).to_string());
+
+    args.push("--image-quality".to_string());
+    args.push(params.image_quality.to_string());
+
+    // Spawn the Python process using the resolved python_path and set JAVA_HOME
+    Command::new(python_path)
+        .arg(sidecar_path)
+        .args(&args)
+        .env("JAVA_HOME", jre_path)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("Failed to spawn converter process: {}", e))
+}
+
+/// Reads stdout from the child process line-by-line, parses JSON progress messages,
+/// and emits Tauri events to the frontend.
+///
+/// The Python sidecar emits JSON Lines to stdout with the following structure:
+/// - `{"type": "progress", "level": "info|warning|error", "message": "..."}`
+/// - `{"type": "complete", "output_path": "..."}`
+/// - `{"type": "error", "message": "..."}`
+///
+/// # Arguments
+/// * `child` - A mutable reference to the spawned child process.
+/// * `app_handle` - A Tauri `AppHandle` used to emit events to the frontend.
+///
+/// # Returns
+/// - `Ok(Some(output_path))` when a "complete" message is received.
+/// - `Err(message)` when an "error" message is received.
+/// - `Ok(None)` if stdout ends without a complete or error message.
+pub fn stream_output(child: &mut Child, app_handle: &tauri::AppHandle) -> Result<Option<String>, String> {
+    let stdout = child.stdout.take().ok_or_else(|| {
+        "Failed to capture stdout from converter process".to_string()
+    })?;
+
+    let reader = BufReader::new(stdout);
+
+    for line in reader.lines() {
+        let line = line.map_err(|e| format!("Failed to read converter output: {}", e))?;
+
+        // Skip empty lines
+        if line.trim().is_empty() {
+            continue;
+        }
+
+        // Parse the JSON line
+        let json: Value = match serde_json::from_str(&line) {
+            Ok(v) => v,
+            Err(_) => {
+                // Non-JSON output — skip silently
+                continue;
+            }
+        };
+
+        let msg_type = json.get("type").and_then(|v| v.as_str()).unwrap_or("");
+
+        match msg_type {
+            "progress" => {
+                let level_str = json.get("level").and_then(|v| v.as_str()).unwrap_or("info");
+                let message = json
+                    .get("message")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+
+                let level = match level_str {
+                    "warning" => LogLevel::Warning,
+                    "error" => LogLevel::Error,
+                    _ => LogLevel::Info,
+                };
+
+                let timestamp = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_millis() as u64;
+
+                let progress = ConversionProgress {
+                    timestamp,
+                    level,
+                    message,
+                };
+
+                // Emit progress event to the frontend; ignore errors if no listeners
+                let _ = app_handle.emit("conversion-progress", &progress);
+            }
+            "complete" => {
+                let output_path = json
+                    .get("output_path")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                return Ok(Some(output_path));
+            }
+            "error" => {
+                let message = json
+                    .get("message")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("Unknown conversion error")
+                    .to_string();
+                return Err(message);
+            }
+            _ => {
+                // Unknown message type — skip
+                continue;
+            }
+        }
+    }
+
+    Ok(None)
+}
+
+/// Maps a sidecar process exit code to a user-facing `ConversionResult`.
+///
+/// Exit code conventions:
+/// - 0: Success
+/// - 1: General conversion error
+/// - 2: Password required for encrypted PDF
+/// - 3: Invalid password
+/// - 4: File read error
+/// - 5: Output write error
+/// - Other: Unexpected error
+///
+/// # Arguments
+/// * `exit_code` - The exit code returned by the Python sidecar process.
+/// * `output_path` - The path to the output file/folder (used on success).
+///
+/// # Returns
+/// A `ConversionResult` indicating success or failure with an appropriate error message.
+pub fn handle_exit(exit_code: i32, output_path: Option<String>) -> ConversionResult {
+    match exit_code {
+        0 => ConversionResult {
+            success: true,
+            output_path: output_path.unwrap_or_default(),
+            error: None,
+        },
+        1 => ConversionResult {
+            success: false,
+            output_path: String::new(),
+            error: Some("Conversion failed: general error".to_string()),
+        },
+        2 => ConversionResult {
+            success: false,
+            output_path: String::new(),
+            error: Some(
+                "This PDF is password-protected. Please provide a password.".to_string(),
+            ),
+        },
+        3 => ConversionResult {
+            success: false,
+            output_path: String::new(),
+            error: Some("Invalid password for this PDF".to_string()),
+        },
+        4 => ConversionResult {
+            success: false,
+            output_path: String::new(),
+            error: Some("File read error: unable to access the input file".to_string()),
+        },
+        5 => ConversionResult {
+            success: false,
+            output_path: String::new(),
+            error: Some(
+                "Output write error: unable to write to the output directory".to_string(),
+            ),
+        },
+        other => ConversionResult {
+            success: false,
+            output_path: String::new(),
+            error: Some(format!(
+                "Conversion failed with unexpected error (code: {})",
+                other
+            )),
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_handle_exit_success_with_output_path() {
+        let result = handle_exit(0, Some("/output/document.md".to_string()));
+        assert!(result.success);
+        assert_eq!(result.output_path, "/output/document.md");
+        assert!(result.error.is_none());
+    }
+
+    #[test]
+    fn test_handle_exit_success_without_output_path() {
+        let result = handle_exit(0, None);
+        assert!(result.success);
+        assert_eq!(result.output_path, "");
+        assert!(result.error.is_none());
+    }
+
+    #[test]
+    fn test_handle_exit_general_error() {
+        let result = handle_exit(1, None);
+        assert!(!result.success);
+        assert_eq!(result.output_path, "");
+        assert_eq!(
+            result.error.unwrap(),
+            "Conversion failed: general error"
+        );
+    }
+
+    #[test]
+    fn test_handle_exit_password_required() {
+        let result = handle_exit(2, None);
+        assert!(!result.success);
+        assert_eq!(result.output_path, "");
+        assert_eq!(
+            result.error.unwrap(),
+            "This PDF is password-protected. Please provide a password."
+        );
+    }
+
+    #[test]
+    fn test_handle_exit_invalid_password() {
+        let result = handle_exit(3, None);
+        assert!(!result.success);
+        assert_eq!(result.output_path, "");
+        assert_eq!(result.error.unwrap(), "Invalid password for this PDF");
+    }
+
+    #[test]
+    fn test_handle_exit_file_read_error() {
+        let result = handle_exit(4, None);
+        assert!(!result.success);
+        assert_eq!(result.output_path, "");
+        assert_eq!(
+            result.error.unwrap(),
+            "File read error: unable to access the input file"
+        );
+    }
+
+    #[test]
+    fn test_handle_exit_output_write_error() {
+        let result = handle_exit(5, None);
+        assert!(!result.success);
+        assert_eq!(result.output_path, "");
+        assert_eq!(
+            result.error.unwrap(),
+            "Output write error: unable to write to the output directory"
+        );
+    }
+
+    #[test]
+    fn test_handle_exit_unexpected_error_code() {
+        let result = handle_exit(42, None);
+        assert!(!result.success);
+        assert_eq!(result.output_path, "");
+        assert_eq!(
+            result.error.unwrap(),
+            "Conversion failed with unexpected error (code: 42)"
+        );
+    }
+
+    #[test]
+    fn test_handle_exit_negative_error_code() {
+        let result = handle_exit(-1, None);
+        assert!(!result.success);
+        assert_eq!(result.output_path, "");
+        assert_eq!(
+            result.error.unwrap(),
+            "Conversion failed with unexpected error (code: -1)"
+        );
+    }
+
+    #[test]
+    fn test_handle_exit_non_zero_ignores_output_path() {
+        let result = handle_exit(1, Some("/output/document.md".to_string()));
+        assert!(!result.success);
+        assert_eq!(result.output_path, "");
+        assert!(result.error.is_some());
+    }
+}

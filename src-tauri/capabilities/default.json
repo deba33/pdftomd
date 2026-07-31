@@ -1,0 +1,6 @@
+{
+  "identifier": "default",
+  "description": "Default capabilities for the PDF Converter app",
+  "windows": ["main"],
+  "permissions": ["core:default", "dialog:default", "shell:default"]
+}

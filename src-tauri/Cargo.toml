@@ -1,0 +1,28 @@
+[package]
+name = "pdf-converter-app"
+version = "0.1.0"
+description = "A Tauri application for converting PDF files to Markdown, HTML, or hybrid format"
+authors = ["you"]
+edition = "2021"
+
+[lib]
+name = "pdf_converter_app_lib"
+crate-type = ["lib", "cdylib", "staticlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tauri-plugin-shell = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+
+[dev-dependencies]
+proptest = "1"
+tempfile = "3"
+
+[features]
+custom-protocol = ["tauri/custom-protocol"]
