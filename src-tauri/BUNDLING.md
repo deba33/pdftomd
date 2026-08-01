@@ -1,4 +1,4 @@
-# Bundling Guide for PDF Converter
+# Bundling Guide for PDF2MD
 
 This document explains how to prepare the bundled runtimes required to build the Windows installer.
 

@@ -1,6 +1,10 @@
 # Dependencies
 node_modules/
 
+# Python cache
+__pycache__/
+*.py[cod]
+
 # Build output
 dist/
 target/
@@ -23,3 +27,13 @@ src-tauri/target/
 # Bundled runtimes (large binary distributions, not committed)
 src-tauri/python/
 src-tauri/jre/
+
+# JVM crash logs
+hs_err_pid*.log
+replay_pid*.log
+
+# Example Files for testing
+example/
+
+# Codex (Graphify Skill)
+.codex/

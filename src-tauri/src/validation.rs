@@ -2,6 +2,8 @@ use std::fs::File;
 use std::io::Read;
 use std::path::Path;
 
+const MAX_SELECTED_PAGES: usize = 100_000;
+
 /// Validates that a file begins with the PDF header signature "%PDF-".
 ///
 /// Reads the first 5 bytes of the file and checks if they match the ASCII
@@ -25,8 +27,6 @@ pub fn validate_pdf_header(path: &Path) -> Result<bool, String> {
 
     Ok(&buffer == b"%PDF-")
 }
-
-
 
 /// Formats a byte count into a human-readable string.
 ///
@@ -66,9 +66,7 @@ pub fn parse_page_range(input: &str, max_pages: u32) -> Result<Vec<u32>, String>
     for token in trimmed.split(',') {
         let token = token.trim();
         if token.is_empty() {
-            return Err(
-                "Invalid page range: expected format like '1-5' or '1, 3, 7'".to_string(),
-            );
+            return Err("Invalid page range: expected format like '1-5' or '1, 3, 7'".to_string());
         }
 
         if token.contains('-') {
@@ -100,6 +98,14 @@ pub fn parse_page_range(input: &str, max_pages: u32) -> Result<Vec<u32>, String>
                 return Err(format!("Pages must be between 1 and {}", max_pages));
             }
 
+            let range_len = (end - start) as usize + 1;
+            if pages.len().saturating_add(range_len) > MAX_SELECTED_PAGES {
+                return Err(format!(
+                    "Page range cannot select more than {} pages",
+                    MAX_SELECTED_PAGES
+                ));
+            }
+
             for page in start..=end {
                 pages.push(page);
             }
@@ -112,6 +118,13 @@ pub fn parse_page_range(input: &str, max_pages: u32) -> Result<Vec<u32>, String>
                 return Err(format!("Pages must be between 1 and {}", max_pages));
             }
 
+            if pages.len() == MAX_SELECTED_PAGES {
+                return Err(format!(
+                    "Page range cannot select more than {} pages",
+                    MAX_SELECTED_PAGES
+                ));
+            }
+
             pages.push(page);
         }
     }
@@ -119,43 +132,6 @@ pub fn parse_page_range(input: &str, max_pages: u32) -> Result<Vec<u32>, String>
     pages.sort();
     pages.dedup();
     Ok(pages)
-}
-
-/// Characters that are invalid in Windows folder names.
-const INVALID_FOLDER_CHARS: &[char] = &['<', '>', ':', '"', '/', '\\', '|', '?', '*'];
-
-/// Validates a Windows folder name for invalid characters.
-///
-/// Checks for the following invalid characters: < > : " / \ | ? *
-/// Also enforces a maximum length of 200 characters and rejects empty names.
-///
-/// # Returns
-/// - `Ok(())` if the name is valid
-/// - `Err(String)` describing the validation failure
-pub fn validate_folder_name(name: &str) -> Result<(), String> {
-    if name.is_empty() {
-        return Err("Folder name cannot be empty".to_string());
-    }
-
-    if name.len() > 200 {
-        return Err("Folder name must be 200 characters or less".to_string());
-    }
-
-    let found_invalid: Vec<char> = INVALID_FOLDER_CHARS
-        .iter()
-        .filter(|c| name.contains(**c))
-        .copied()
-        .collect();
-
-    if !found_invalid.is_empty() {
-        let chars_display: Vec<String> = found_invalid.iter().map(|c| c.to_string()).collect();
-        return Err(format!(
-            "Folder name contains invalid characters: {}",
-            chars_display.join(", ")
-        ));
-    }
-
-    Ok(())
 }
 
 #[cfg(test)]
@@ -171,11 +147,7 @@ mod tests {
     fn create_temp_file(content: &[u8]) -> std::path::PathBuf {
         let dir = std::env::temp_dir();
         let id = TEST_FILE_COUNTER.fetch_add(1, Ordering::SeqCst);
-        let file_path = dir.join(format!(
-            "test_pdf_header_{}_{}.bin",
-            std::process::id(),
-            id
-        ));
+        let file_path = dir.join(format!("test_pdf_header_{}_{}.bin", std::process::id(), id));
         let mut file = fs::File::create(&file_path).unwrap();
         file.write_all(content).unwrap();
         file_path
@@ -186,7 +158,7 @@ mod tests {
         let path = create_temp_file(b"%PDF-1.7 some content here");
         let result = validate_pdf_header(&path);
         fs::remove_file(&path).ok();
-        assert_eq!(result.unwrap(), true);
+        assert!(result.unwrap());
     }
 
     #[test]
@@ -194,7 +166,7 @@ mod tests {
         let path = create_temp_file(b"Hello World, this is not a PDF");
         let result = validate_pdf_header(&path);
         fs::remove_file(&path).ok();
-        assert_eq!(result.unwrap(), false);
+        assert!(!result.unwrap());
     }
 
     #[test]
@@ -202,7 +174,7 @@ mod tests {
         let path = create_temp_file(b"%PD");
         let result = validate_pdf_header(&path);
         fs::remove_file(&path).ok();
-        assert_eq!(result.unwrap(), false);
+        assert!(!result.unwrap());
     }
 
     #[test]
@@ -210,7 +182,7 @@ mod tests {
         let path = create_temp_file(b"");
         let result = validate_pdf_header(&path);
         fs::remove_file(&path).ok();
-        assert_eq!(result.unwrap(), false);
+        assert!(!result.unwrap());
     }
 
     #[test]
@@ -218,7 +190,7 @@ mod tests {
         let path = create_temp_file(b"%PDF-");
         let result = validate_pdf_header(&path);
         fs::remove_file(&path).ok();
-        assert_eq!(result.unwrap(), true);
+        assert!(result.unwrap());
     }
 
     #[test]
@@ -226,7 +198,7 @@ mod tests {
         let path = create_temp_file(b"ABCDE");
         let result = validate_pdf_header(&path);
         fs::remove_file(&path).ok();
-        assert_eq!(result.unwrap(), false);
+        assert!(!result.unwrap());
     }
 
     #[test]
@@ -242,7 +214,7 @@ mod tests {
         let path = create_temp_file(b"%PDF");
         let result = validate_pdf_header(&path);
         fs::remove_file(&path).ok();
-        assert_eq!(result.unwrap(), false);
+        assert!(!result.unwrap());
     }
 
     // --- parse_page_range tests ---
@@ -407,6 +379,15 @@ mod tests {
         assert_eq!(result.unwrap(), vec![1]);
     }
 
+    #[test]
+    fn test_parse_page_range_rejects_excessive_expansion() {
+        let result = parse_page_range("1-100001", u32::MAX);
+        assert_eq!(
+            result.unwrap_err(),
+            "Page range cannot select more than 100000 pages"
+        );
+    }
+
     // --- format_file_size tests ---
 
     #[test]
@@ -437,113 +418,5 @@ mod tests {
     #[test]
     fn test_format_file_size_large_mb() {
         assert_eq!(format_file_size(10_485_760), "10.00 MB");
-    }
-
-    // --- validate_folder_name tests ---
-
-    #[test]
-    fn test_validate_folder_name_valid() {
-        assert_eq!(validate_folder_name("my-document"), Ok(()));
-    }
-
-    #[test]
-    fn test_validate_folder_name_valid_with_spaces() {
-        assert_eq!(validate_folder_name("My Document 2024"), Ok(()));
-    }
-
-    #[test]
-    fn test_validate_folder_name_empty() {
-        assert_eq!(
-            validate_folder_name(""),
-            Err("Folder name cannot be empty".to_string())
-        );
-    }
-
-    #[test]
-    fn test_validate_folder_name_max_length() {
-        let name = "a".repeat(200);
-        assert_eq!(validate_folder_name(&name), Ok(()));
-    }
-
-    #[test]
-    fn test_validate_folder_name_over_max_length() {
-        let name = "a".repeat(201);
-        assert_eq!(
-            validate_folder_name(&name),
-            Err("Folder name must be 200 characters or less".to_string())
-        );
-    }
-
-    #[test]
-    fn test_validate_folder_name_invalid_less_than() {
-        let result = validate_folder_name("test<name");
-        assert!(result.is_err());
-        assert!(result.unwrap_err().contains("<"));
-    }
-
-    #[test]
-    fn test_validate_folder_name_invalid_greater_than() {
-        let result = validate_folder_name("test>name");
-        assert!(result.is_err());
-        assert!(result.unwrap_err().contains(">"));
-    }
-
-    #[test]
-    fn test_validate_folder_name_invalid_colon() {
-        let result = validate_folder_name("test:name");
-        assert!(result.is_err());
-        assert!(result.unwrap_err().contains(":"));
-    }
-
-    #[test]
-    fn test_validate_folder_name_invalid_double_quote() {
-        let result = validate_folder_name("test\"name");
-        assert!(result.is_err());
-        assert!(result.unwrap_err().contains("\""));
-    }
-
-    #[test]
-    fn test_validate_folder_name_invalid_forward_slash() {
-        let result = validate_folder_name("test/name");
-        assert!(result.is_err());
-        assert!(result.unwrap_err().contains("/"));
-    }
-
-    #[test]
-    fn test_validate_folder_name_invalid_backslash() {
-        let result = validate_folder_name("test\\name");
-        assert!(result.is_err());
-        assert!(result.unwrap_err().contains("\\"));
-    }
-
-    #[test]
-    fn test_validate_folder_name_invalid_pipe() {
-        let result = validate_folder_name("test|name");
-        assert!(result.is_err());
-        assert!(result.unwrap_err().contains("|"));
-    }
-
-    #[test]
-    fn test_validate_folder_name_invalid_question_mark() {
-        let result = validate_folder_name("test?name");
-        assert!(result.is_err());
-        assert!(result.unwrap_err().contains("?"));
-    }
-
-    #[test]
-    fn test_validate_folder_name_invalid_asterisk() {
-        let result = validate_folder_name("test*name");
-        assert!(result.is_err());
-        assert!(result.unwrap_err().contains("*"));
-    }
-
-    #[test]
-    fn test_validate_folder_name_multiple_invalid_chars() {
-        let result = validate_folder_name("test<name>with:chars");
-        assert!(result.is_err());
-        let err = result.unwrap_err();
-        assert!(err.contains("<"));
-        assert!(err.contains(">"));
-        assert!(err.contains(":"));
     }
 }

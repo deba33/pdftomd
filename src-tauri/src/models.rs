@@ -7,7 +7,7 @@ pub struct FileInfo {
     pub name: String,
     pub size: u64,
     pub size_formatted: String,
-    pub page_count: u32,
+    pub page_count: Option<u32>,
     pub path: String,
 }
 
@@ -16,21 +16,12 @@ pub struct FileInfo {
 #[serde(rename_all = "camelCase")]
 pub struct ConversionParams {
     pub file_path: String,
-    pub output_format: OutputFormat,
     pub page_range: Option<String>,
     pub password: Option<String>,
     pub image_format: ImageFormat,
-    pub image_quality: u8,
-    pub output_folder_name: String,
-}
-
-/// The target output format for conversion.
-#[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub enum OutputFormat {
-    Markdown,
-    Html,
-    Hybrid,
+    pub reading_order: ReadingOrder,
+    #[serde(default)]
+    pub overwrite: bool,
 }
 
 /// The image format for extracted images.
@@ -39,7 +30,14 @@ pub enum OutputFormat {
 pub enum ImageFormat {
     Png,
     Jpeg,
-    Webp,
+}
+
+/// Strategy used to linearize page content into Markdown reading order.
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub enum ReadingOrder {
+    Xycut,
+    Off,
 }
 
 /// Result of a conversion operation.

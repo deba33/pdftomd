@@ -1,6 +1,6 @@
 {
   "identifier": "default",
-  "description": "Default capabilities for the PDF Converter app",
+  "description": "Default capabilities for the PDF2MD app",
   "windows": ["main"],
   "permissions": ["core:default", "dialog:default", "shell:default"]
 }

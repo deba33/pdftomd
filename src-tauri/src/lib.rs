@@ -11,9 +11,12 @@ pub fn run() {
         .plugin(tauri_plugin_shell::init())
         .invoke_handler(tauri::generate_handler![
             commands::select_pdf_file,
+            commands::check_output_file_exists,
             commands::start_conversion,
             commands::validate_page_range,
-            commands::validate_output_folder
+            commands::read_pdf_preview,
+            commands::read_markdown_output,
+            commands::read_output_asset
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -6,6 +6,8 @@ interface FileSelectorProps {
   onFileSelected: (file: FileInfo) => void;
   onError: (error: string) => void;
   disabled?: boolean;
+  label?: string;
+  prominent?: boolean;
 }
 
 export function FileSelector({
@@ -13,24 +15,26 @@ export function FileSelector({
   onFileSelected,
   onError,
   disabled,
+  label = "Select PDF",
+  prominent = false,
 }: FileSelectorProps) {
   const handleSelectFile = async () => {
     try {
-      const fileInfo = await invoke<FileInfo>("select_pdf_file");
-      onFileSelected(fileInfo);
+      const fileInfo = await invoke<FileInfo | null>("select_pdf_file");
+      if (fileInfo) onFileSelected(fileInfo);
     } catch (error) {
       onError(String(error));
     }
   };
 
   return (
-    <div className="file-selector">
+    <div className={`file-selector${prominent ? " file-selector-prominent" : ""}`}>
       <button
         onClick={handleSelectFile}
         disabled={disabled}
         aria-label="Select a PDF file to convert"
       >
-        Select PDF
+        <span aria-hidden="true">＋</span> {label}
       </button>
       {selectedFile && (
         <div className="file-info" aria-live="polite">

@@ -1,29 +1,49 @@
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
+use std::thread::JoinHandle;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
 use tauri::Emitter;
 
-use crate::models::{ConversionParams, ConversionProgress, ConversionResult, ImageFormat, LogLevel, OutputFormat};
-
-/// Converts an `OutputFormat` enum variant to its CLI string representation.
-fn output_format_to_str(format: &OutputFormat) -> &'static str {
-    match format {
-        OutputFormat::Markdown => "markdown",
-        OutputFormat::Html => "html",
-        OutputFormat::Hybrid => "hybrid",
-    }
-}
+use crate::models::{
+    ConversionParams, ConversionProgress, ConversionResult, ImageFormat, LogLevel, ReadingOrder,
+};
 
 /// Converts an `ImageFormat` enum variant to its CLI string representation.
 fn image_format_to_str(format: &ImageFormat) -> &'static str {
     match format {
         ImageFormat::Png => "png",
         ImageFormat::Jpeg => "jpeg",
-        ImageFormat::Webp => "webp",
     }
+}
+
+fn reading_order_to_str(reading_order: &ReadingOrder) -> &'static str {
+    match reading_order {
+        ReadingOrder::Xycut => "xycut",
+        ReadingOrder::Off => "off",
+    }
+}
+
+fn build_converter_args(params: &ConversionParams, output_dir: &Path) -> Vec<String> {
+    let mut args = vec![
+        "--input".to_string(),
+        params.file_path.clone(),
+        "--output-dir".to_string(),
+        output_dir.to_string_lossy().to_string(),
+    ];
+
+    if let Some(ref page_range) = params.page_range {
+        args.push("--pages".to_string());
+        args.push(page_range.clone());
+    }
+
+    args.push("--image-format".to_string());
+    args.push(image_format_to_str(&params.image_format).to_string());
+    args.push("--reading-order".to_string());
+    args.push(reading_order_to_str(&params.reading_order).to_string());
+    args
 }
 
 /// Spawns the Python converter sidecar process with CLI arguments constructed
@@ -33,7 +53,7 @@ fn image_format_to_str(format: &ImageFormat) -> &'static str {
 /// read progress output and error messages from the child process.
 ///
 /// # Arguments
-/// * `params` - Conversion parameters specifying input file, format, pages, etc.
+/// * `params` - Conversion parameters specifying input file, pages, images, etc.
 /// * `sidecar_path` - Path to the Python converter script.
 /// * `python_path` - Path to the Python interpreter (bundled or system fallback).
 /// * `jre_path` - Path to the bundled JRE directory (set as JAVA_HOME for opendataloader-pdf).
@@ -46,54 +66,64 @@ pub fn spawn_converter(
     python_path: &Path,
     jre_path: &Path,
 ) -> Result<Child, String> {
+    if !sidecar_path.is_file() {
+        return Err(format!(
+            "Converter script was not found: {}",
+            sidecar_path.display()
+        ));
+    }
+
     let file_path = Path::new(&params.file_path);
 
-    // Construct output directory: file's parent dir + output_folder_name
+    // Markdown and extracted image assets are written beside the source PDF.
     let output_dir = file_path
         .parent()
-        .ok_or_else(|| "Cannot determine parent directory of input file".to_string())?
-        .join(&params.output_folder_name);
+        .ok_or_else(|| "Cannot determine parent directory of input file".to_string())?;
 
-    let mut args: Vec<String> = Vec::new();
+    let args = build_converter_args(params, output_dir);
+    let mut command = Command::new(python_path);
+    command.arg(sidecar_path).args(&args);
 
-    // Required arguments
-    args.push("--input".to_string());
-    args.push(params.file_path.clone());
-
-    args.push("--output-dir".to_string());
-    args.push(output_dir.to_string_lossy().to_string());
-
-    args.push("--format".to_string());
-    args.push(output_format_to_str(&params.output_format).to_string());
-
-    // Optional: page range
-    if let Some(ref page_range) = params.page_range {
-        args.push("--pages".to_string());
-        args.push(page_range.clone());
+    // Keep the password out of the process command line.
+    if let Some(password) = params.password.as_deref() {
+        command.env("PDFTOMD_PASSWORD", password);
     }
 
-    // Optional: password
-    if let Some(ref password) = params.password {
-        args.push("--password".to_string());
-        args.push(password.clone());
+    // Do not mask system Java with an empty JAVA_HOME during development.
+    if !jre_path.as_os_str().is_empty() {
+        let mut search_paths = vec![jre_path.join("bin")];
+        if let Some(current_path) = std::env::var_os("PATH") {
+            search_paths.extend(std::env::split_paths(&current_path));
+        }
+        if let Ok(joined_path) = std::env::join_paths(search_paths) {
+            command.env("PATH", joined_path);
+        }
+        command.env("JAVA_HOME", jre_path);
     }
 
-    // Image format and quality
-    args.push("--image-format".to_string());
-    args.push(image_format_to_str(&params.image_format).to_string());
-
-    args.push("--image-quality".to_string());
-    args.push(params.image_quality.to_string());
-
-    // Spawn the Python process using the resolved python_path and set JAVA_HOME
-    Command::new(python_path)
-        .arg(sidecar_path)
-        .args(&args)
-        .env("JAVA_HOME", jre_path)
+    command
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| format!("Failed to spawn converter process: {}", e))
+}
+
+/// Starts draining the child's stderr on a background thread.
+///
+/// The child's stderr is piped, so it must be read continuously: if the pipe
+/// buffer fills up the child blocks forever. Draining it on a thread also lets
+/// the caller surface the converter's error output when a run fails.
+///
+/// Returns a handle that resolves to the full stderr text once the child closes it.
+pub fn capture_stderr(child: &mut Child) -> Option<JoinHandle<String>> {
+    child.stderr.take().map(|stderr| {
+        std::thread::spawn(move || {
+            let mut buffer = String::new();
+            let mut reader = BufReader::new(stderr);
+            let _ = reader.read_to_string(&mut buffer);
+            buffer
+        })
+    })
 }
 
 /// Reads stdout from the child process line-by-line, parses JSON progress messages,
@@ -112,10 +142,14 @@ pub fn spawn_converter(
 /// - `Ok(Some(output_path))` when a "complete" message is received.
 /// - `Err(message)` when an "error" message is received.
 /// - `Ok(None)` if stdout ends without a complete or error message.
-pub fn stream_output(child: &mut Child, app_handle: &tauri::AppHandle) -> Result<Option<String>, String> {
-    let stdout = child.stdout.take().ok_or_else(|| {
-        "Failed to capture stdout from converter process".to_string()
-    })?;
+pub fn stream_output(
+    child: &mut Child,
+    app_handle: &tauri::AppHandle,
+) -> Result<Option<String>, String> {
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| "Failed to capture stdout from converter process".to_string())?;
 
     let reader = BufReader::new(stdout);
 
@@ -212,10 +246,19 @@ pub fn stream_output(child: &mut Child, app_handle: &tauri::AppHandle) -> Result
 /// A `ConversionResult` indicating success or failure with an appropriate error message.
 pub fn handle_exit(exit_code: i32, output_path: Option<String>) -> ConversionResult {
     match exit_code {
-        0 => ConversionResult {
-            success: true,
-            output_path: output_path.unwrap_or_default(),
-            error: None,
+        0 => match output_path.filter(|path| !path.trim().is_empty()) {
+            Some(output_path) => ConversionResult {
+                success: true,
+                output_path,
+                error: None,
+            },
+            None => ConversionResult {
+                success: false,
+                output_path: String::new(),
+                error: Some(
+                    "Converter exited successfully but did not report an output path".to_string(),
+                ),
+            },
         },
         1 => ConversionResult {
             success: false,
@@ -225,9 +268,7 @@ pub fn handle_exit(exit_code: i32, output_path: Option<String>) -> ConversionRes
         2 => ConversionResult {
             success: false,
             output_path: String::new(),
-            error: Some(
-                "This PDF is password-protected. Please provide a password.".to_string(),
-            ),
+            error: Some("This PDF is password-protected. Please provide a password.".to_string()),
         },
         3 => ConversionResult {
             success: false,
@@ -242,9 +283,7 @@ pub fn handle_exit(exit_code: i32, output_path: Option<String>) -> ConversionRes
         5 => ConversionResult {
             success: false,
             output_path: String::new(),
-            error: Some(
-                "Output write error: unable to write to the output directory".to_string(),
-            ),
+            error: Some("Output write error: unable to write to the output directory".to_string()),
         },
         other => ConversionResult {
             success: false,
@@ -255,6 +294,42 @@ pub fn handle_exit(exit_code: i32, output_path: Option<String>) -> ConversionRes
             )),
         },
     }
+}
+
+/// Combines the JSON Lines protocol outcome with the process's actual exit status.
+pub fn finalize_conversion_result(
+    stream_result: Result<Option<String>, String>,
+    exit_code: i32,
+    stderr_text: &str,
+) -> ConversionResult {
+    let mut result = match stream_result {
+        Ok(Some(output_path)) if exit_code == 0 && !output_path.trim().is_empty() => {
+            handle_exit(0, Some(output_path))
+        }
+        Ok(_) if exit_code == 0 => ConversionResult {
+            success: false,
+            output_path: String::new(),
+            error: Some(
+                "Converter exited successfully but did not report an output path".to_string(),
+            ),
+        },
+        Ok(_) => handle_exit(exit_code, None),
+        Err(message) => ConversionResult {
+            success: false,
+            output_path: String::new(),
+            error: Some(message),
+        },
+    };
+
+    if !result.success && !stderr_text.trim().is_empty() {
+        let detail = stderr_text.trim();
+        result.error = Some(match result.error {
+            Some(existing) => format!("{} Details: {}", existing, detail),
+            None => detail.to_string(),
+        });
+    }
+
+    result
 }
 
 #[cfg(test)]
@@ -272,9 +347,12 @@ mod tests {
     #[test]
     fn test_handle_exit_success_without_output_path() {
         let result = handle_exit(0, None);
-        assert!(result.success);
+        assert!(!result.success);
         assert_eq!(result.output_path, "");
-        assert!(result.error.is_none());
+        assert_eq!(
+            result.error.unwrap(),
+            "Converter exited successfully but did not report an output path"
+        );
     }
 
     #[test]
@@ -282,10 +360,7 @@ mod tests {
         let result = handle_exit(1, None);
         assert!(!result.success);
         assert_eq!(result.output_path, "");
-        assert_eq!(
-            result.error.unwrap(),
-            "Conversion failed: general error"
-        );
+        assert_eq!(result.error.unwrap(), "Conversion failed: general error");
     }
 
     #[test]
@@ -357,5 +432,58 @@ mod tests {
         assert!(!result.success);
         assert_eq!(result.output_path, "");
         assert!(result.error.is_some());
+    }
+
+    fn sample_params() -> ConversionParams {
+        ConversionParams {
+            file_path: r"C:\docs\input.pdf".to_string(),
+            page_range: Some("1-3".to_string()),
+            password: Some("top secret".to_string()),
+            image_format: ImageFormat::Png,
+            reading_order: ReadingOrder::Off,
+            overwrite: false,
+        }
+    }
+
+    #[test]
+    fn test_build_converter_args_keeps_password_out_of_command_line() {
+        let args = build_converter_args(&sample_params(), Path::new(r"C:\docs\converted"));
+        assert!(!args.iter().any(|value| value == "--password"));
+        assert!(!args.iter().any(|value| value == "top secret"));
+        assert!(!args.iter().any(|value| value == "--format"));
+        assert!(args.iter().any(|value| value == "1-3"));
+        assert!(args.iter().any(|value| value == "--reading-order"));
+        assert!(args.iter().any(|value| value == "off"));
+    }
+
+    #[test]
+    fn test_finalize_result_rejects_nonzero_exit_after_complete_message() {
+        let result =
+            finalize_conversion_result(Ok(Some(r"C:\docs\converted".to_string())), 5, "disk full");
+        assert!(!result.success);
+        assert!(result.error.unwrap().contains("disk full"));
+    }
+
+    #[test]
+    fn test_finalize_result_requires_output_path() {
+        let result = finalize_conversion_result(Ok(None), 0, "");
+        assert!(!result.success);
+        assert!(result
+            .error
+            .unwrap()
+            .contains("did not report an output path"));
+    }
+
+    #[test]
+    fn test_finalize_result_preserves_protocol_error_and_stderr() {
+        let result = finalize_conversion_result(
+            Err("Invalid password".to_string()),
+            3,
+            "converter diagnostic",
+        );
+        assert_eq!(
+            result.error.unwrap(),
+            "Invalid password Details: converter diagnostic"
+        );
     }
 }

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
-PDF Converter Sidecar Script
+PDF2MD Sidecar Script
 
-Converts PDF files to Markdown, HTML, or hybrid format using opendataloader-pdf.
+Converts PDF files to Markdown using opendataloader-pdf.
 Communicates progress to the parent Tauri process via JSON Lines on stdout.
 
 Exit codes:
@@ -17,6 +17,7 @@ Exit codes:
 import argparse
 import json
 import os
+import subprocess
 import sys
 
 
@@ -43,7 +44,7 @@ def emit_error(message: str) -> None:
 def parse_args() -> argparse.Namespace:
     """Parse command-line arguments."""
     parser = argparse.ArgumentParser(
-        description="Convert PDF files to Markdown, HTML, or hybrid format."
+        description="Convert PDF files to Markdown."
     )
     parser.add_argument(
         "--input",
@@ -56,35 +57,63 @@ def parse_args() -> argparse.Namespace:
         help="Path to the output directory.",
     )
     parser.add_argument(
-        "--format",
-        required=True,
-        choices=["markdown", "html", "hybrid"],
-        help="Output format: markdown, html, or hybrid.",
-    )
-    parser.add_argument(
         "--pages",
         default=None,
         help="Page range string (e.g., '1-5' or '1,3,7'). Omit to convert all pages.",
     )
     parser.add_argument(
         "--password",
-        default=None,
+        default=os.environ.get("PDFTOMD_PASSWORD"),
         help="Password for encrypted PDF files.",
     )
     parser.add_argument(
         "--image-format",
         required=True,
-        choices=["png", "jpeg", "webp"],
-        help="Image extraction format: png, jpeg, or webp.",
+        choices=["png", "jpeg"],
+        help="Image extraction format: png or jpeg.",
     )
     parser.add_argument(
-        "--image-quality",
-        required=True,
-        type=int,
-        choices=[50, 75, 90, 100],
-        help="Image quality percentage: 50, 75, 90, or 100.",
+        "--reading-order",
+        choices=["xycut", "off"],
+        default="xycut",
+        help="Reading order: layout analysis (xycut) or PDF internal order (off).",
     )
-    return parser.parse_args()
+    args = parser.parse_args()
+    # Do not leak the password to the Java subprocess spawned by the library.
+    os.environ.pop("PDFTOMD_PASSWORD", None)
+    return args
+
+
+def build_convert_kwargs(args: argparse.Namespace, output_dir: str) -> dict:
+    """Build keyword arguments supported by opendataloader_pdf.convert()."""
+    kwargs = {
+        "input_path": args.input,
+        "output_dir": output_dir,
+        "format": "markdown",
+        "image_format": args.image_format,
+        "image_output": "external",
+        "quiet": True,
+        "reading_order": args.reading_order,
+    }
+
+    if args.pages is not None:
+        kwargs["pages"] = args.pages
+    if args.password is not None:
+        kwargs["password"] = args.password
+    return kwargs
+
+
+def classify_password_error(message: str) -> tuple[int, str] | None:
+    """Map password-related diagnostics to the sidecar protocol exit contract."""
+    lowered = message.lower()
+    if any(
+        marker in lowered
+        for marker in ("invalid password", "wrong password", "incorrect password")
+    ):
+        return 3, "Invalid password for this PDF."
+    if "password required" in lowered or "encrypted" in lowered:
+        return 2, "This PDF is password-protected. Please provide a password."
+    return None
 
 
 def main() -> int:
@@ -117,27 +146,44 @@ def main() -> int:
         emit_error(f"Failed to import opendataloader_pdf: {e}")
         return 1
 
-    # Build conversion parameters
-    convert_kwargs = {
-        "input_path": args.input,
-        "output_dir": output_dir,
-        "format": args.format,
-        "image_format": args.image_format,
-        "image_quality": args.image_quality,
-    }
-
-    if args.pages is not None:
-        convert_kwargs["pages"] = args.pages
-
-    if args.password is not None:
-        convert_kwargs["password"] = args.password
+    convert_kwargs = build_convert_kwargs(args, output_dir)
+    output_path = os.path.join(
+        output_dir,
+        f"{os.path.splitext(os.path.basename(args.input))[0]}.md",
+    )
 
     # Execute conversion with structured progress reporting
     emit_progress("Starting conversion...")
 
     try:
-        result = convert_with_progress(opendataloader_pdf, args, convert_kwargs, output_dir)
+        result = convert_with_progress(opendataloader_pdf, convert_kwargs, output_path)
         return result
+
+    except subprocess.CalledProcessError as e:
+        # The JAR ran but exited non-zero. Surface its actual output so the
+        # underlying cause is visible instead of just the exit status.
+        detail_parts = []
+        for stream_name in ("stdout", "stderr"):
+            stream_value = getattr(e, stream_name, None)
+            if stream_value:
+                text = stream_value if isinstance(stream_value, str) else str(stream_value)
+                detail_parts.append(f"{stream_name}: {text.strip()}")
+
+        detail = "\n".join(detail_parts) if detail_parts else "no output captured from the converter"
+
+        # Emit the captured detail as warnings so it also lands in the console log
+        for line in detail.splitlines():
+            if line.strip():
+                emit_progress(line.strip(), level="error")
+
+        password_error = classify_password_error(detail)
+        if password_error is not None:
+            exit_code, message = password_error
+            emit_error(message)
+            return exit_code
+
+        emit_error(f"Converter exited with code {e.returncode}. {detail}")
+        return 1
 
     except FileNotFoundError as e:
         emit_error(f"File not found: {e}")
@@ -155,14 +201,11 @@ def main() -> int:
     except Exception as e:
         error_msg = str(e).lower()
 
-        # Detect password-related errors
-        if "password required" in error_msg or "encrypted" in error_msg:
-            emit_error("This PDF is password-protected. Please provide a password.")
-            return 2
-
-        if "invalid password" in error_msg or "wrong password" in error_msg or "incorrect password" in error_msg:
-            emit_error("Invalid password for this PDF.")
-            return 3
+        password_error = classify_password_error(error_msg)
+        if password_error is not None:
+            exit_code, message = password_error
+            emit_error(message)
+            return exit_code
 
         # Detect write errors
         if "permission" in error_msg and ("write" in error_msg or "output" in error_msg):
@@ -174,143 +217,19 @@ def main() -> int:
         return 1
 
 
-def get_page_count(pdf_module, input_path: str, password: str | None = None) -> int | None:
-    """Attempt to get the total page count from the PDF.
-
-    Returns the page count or None if it cannot be determined.
-    """
-    try:
-        if hasattr(pdf_module, "get_page_count"):
-            kwargs = {"input_path": input_path}
-            if password is not None:
-                kwargs["password"] = password
-            return pdf_module.get_page_count(**kwargs)
-    except Exception:
-        pass
-    return None
-
-
-def parse_page_list(pages_str: str | None, total_pages: int | None) -> list[int] | None:
-    """Parse page range string into a list of page numbers.
-
-    Returns a list of 1-indexed page numbers, or None if all pages should be processed.
-    """
-    if pages_str is None:
-        return None
-
-    pages = []
-    for part in pages_str.split(","):
-        part = part.strip()
-        if "-" in part:
-            start_str, end_str = part.split("-", 1)
-            start = int(start_str.strip())
-            end = int(end_str.strip())
-            pages.extend(range(start, end + 1))
-        else:
-            pages.append(int(part))
-
-    return sorted(set(pages))
-
-
-def extract_images_for_page(
-    pdf_module,
-    input_path: str,
-    output_dir: str,
-    page_num: int,
-    image_format: str,
-    image_quality: int,
-    password: str | None = None,
-) -> None:
-    """Extract images for a single page, logging failures as warnings.
-
-    Image extraction failures do not abort conversion — they are logged
-    as warnings and processing continues for remaining pages.
-    """
-    try:
-        if hasattr(pdf_module, "extract_images"):
-            kwargs = {
-                "input_path": input_path,
-                "output_dir": output_dir,
-                "pages": str(page_num),
-                "image_format": image_format,
-                "image_quality": image_quality,
-            }
-            if password is not None:
-                kwargs["password"] = password
-            pdf_module.extract_images(**kwargs)
-    except Exception as e:
-        # Log image extraction failure as warning and continue processing
-        emit_progress(
-            f"Image extraction failed for page {page_num}, skipping: {e}",
-            level="warning",
-        )
-
-
 def convert_with_progress(
     pdf_module,
-    args: argparse.Namespace,
     convert_kwargs: dict,
-    output_dir: str,
+    output_path: str,
 ) -> int:
-    """Run conversion with per-page progress reporting and graceful image handling.
-
-    Emits structured JSON Lines progress messages for each page processed.
-    Image extraction failures are logged as warnings without aborting conversion.
-
-    Returns:
-        Exit code (0 for success, non-zero for failure).
-    """
-    total_pages = get_page_count(pdf_module, args.input, args.password)
-    page_list = parse_page_list(args.pages, total_pages)
-
-    # If we can determine page count, emit per-page progress
-    if total_pages is not None:
-        pages_to_process = page_list if page_list is not None else list(range(1, total_pages + 1))
-        num_pages = len(pages_to_process)
-
-        emit_progress(f"Converting {num_pages} page(s)...")
-
-        for i, page_num in enumerate(pages_to_process, start=1):
-            emit_progress(f"Processing page {page_num} of {total_pages}...")
-
-            # Attempt image extraction for this page with error handling
-            extract_images_for_page(
-                pdf_module,
-                args.input,
-                output_dir,
-                page_num,
-                args.image_format,
-                args.image_quality,
-                args.password,
-            )
-
-        # Run the full conversion (text content extraction)
-        emit_progress("Finalizing conversion output...")
-        result = pdf_module.convert(**convert_kwargs)
-        output_path = result if isinstance(result, str) else str(output_dir)
-        emit_complete(output_path)
-        return 0
-
-    else:
-        # Cannot determine page count — fall back to single-call conversion
-        # with image extraction failure handling via a progress callback
-        emit_progress("Processing pages...")
-
-        # If the library supports a progress callback, use it
-        if hasattr(pdf_module, "convert") and "progress_callback" in (
-            getattr(pdf_module.convert, "__code__", None)
-            and pdf_module.convert.__code__.co_varnames
-            or []
-        ):
-            def on_progress(page: int, total: int) -> None:
-                emit_progress(f"Processing page {page} of {total}...")
-
-            convert_kwargs["progress_callback"] = on_progress
-
-        result = pdf_module.convert(**convert_kwargs)
-        output_path = result if isinstance(result, str) else str(output_dir)
-        emit_complete(output_path)
-        return 0
+    """Run the official one-call conversion and emit honest coarse progress."""
+    emit_progress("Processing pages...")
+    pdf_module.convert(**convert_kwargs)
+    if not os.path.isfile(output_path):
+        emit_error("Converter completed but the Markdown output was not created.")
+        return 5
+    emit_complete(output_path)
+    return 0
 
 
 if __name__ == "__main__":

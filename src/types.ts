@@ -1,23 +1,21 @@
-export type OutputFormat = "markdown" | "html" | "hybrid";
-export type ImageFormat = "png" | "jpeg" | "webp";
-export type ImageQuality = 50 | 75 | 90 | 100;
+export type ImageFormat = "png" | "jpeg";
+export type ReadingOrder = "xycut" | "off";
 
 export interface FileInfo {
   name: string;
   size: number;
   sizeFormatted: string;
-  pageCount: number;
+  pageCount: number | null;
   path: string;
 }
 
 export interface ConversionParams {
   filePath: string;
-  outputFormat: OutputFormat;
   pageRange: string | null;
   password: string | null;
   imageFormat: ImageFormat;
-  imageQuality: ImageQuality;
-  outputFolderName: string;
+  readingOrder: ReadingOrder;
+  overwrite: boolean;
 }
 
 export interface ConversionResult {
@@ -37,27 +35,5 @@ export interface ValidationResult {
   error: string | null;
 }
 
-export interface AppState {
-  // File state
-  selectedFile: FileInfo | null;
-
-  // Settings state
-  outputFormat: OutputFormat;
-  pageRange: string;
-  password: string;
-  imageFormat: ImageFormat;
-  imageQuality: ImageQuality;
-  outputFolderName: string;
-
-  // Validation state
-  pageRangeError: string | null;
-  folderNameError: string | null;
-
-  // Conversion state
-  isConverting: boolean;
-  conversionResult: ConversionResult | null;
-
-  // Console log state
-  consoleVisible: boolean;
-  consoleMessages: ConsoleMessage[];
-}
+export type AppScreen = "upload" | "options" | "workspace";
+export type MarkdownViewMode = "source" | "preview";
