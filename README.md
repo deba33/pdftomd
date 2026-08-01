@@ -47,17 +47,16 @@ If automatic layout detection mixes or reverses columns, return to **Options**, 
 
 ## Architecture
 
-```text
-React + TypeScript UI
-        │ Tauri IPC
-        ▼
-Rust command layer
-        │ JSON Lines protocol
-        ▼
-Python converter sidecar
-        │
-        ▼
-OpenDataLoader PDF + Java runtime
+```mermaid
+flowchart TD
+    User["User"] --> UI["React + TypeScript UI"]
+    UI -->|"Tauri IPC"| Rust["Tauri + Rust command layer"]
+    Rust -->|"Spawns process and passes options"| Python["Python converter sidecar"]
+    Python -->|"Calls library"| ODL["OpenDataLoader PDF"]
+    ODL -->|"Uses"| Java["Bundled Java runtime"]
+    ODL --> Output["Markdown + extracted images saved beside the PDF"]
+    Python -->|"JSON Lines progress and result"| Rust
+    Rust -->|"PDF and Markdown preview data"| UI
 ```
 
 | Layer | Responsibility |
@@ -186,3 +185,10 @@ PDF2MD will not overwrite an existing sibling `.md` file without confirmation. A
 ### The converter runtime is missing during development
 
 Prepare the local or bundled Python and Java environments by following [BUNDLING.md](src-tauri/BUNDLING.md).
+
+## Acknowledgements
+
+Special thanks to:
+
+- [Graphify](https://github.com/safishamsi/graphify) for the interactive codebase knowledge graph and developer navigation tools.
+- [OpenDataLoader PDF](https://github.com/opendataloader-project/opendataloader-pdf) for the local PDF parsing, reading-order analysis, Markdown generation, and image extraction engine.
