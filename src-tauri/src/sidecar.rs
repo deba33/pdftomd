@@ -8,7 +8,8 @@ use serde_json::Value;
 use tauri::Emitter;
 
 use crate::models::{
-    ConversionParams, ConversionProgress, ConversionResult, ImageFormat, LogLevel, ReadingOrder,
+    ConversionParams, ConversionProgress, ConversionResult, ImageFormat, LogLevel, OcrMode,
+    ReadingOrder,
 };
 
 /// Converts an `ImageFormat` enum variant to its CLI string representation.
@@ -26,7 +27,19 @@ fn reading_order_to_str(reading_order: &ReadingOrder) -> &'static str {
     }
 }
 
-fn build_converter_args(params: &ConversionParams, output_dir: &Path) -> Vec<String> {
+fn ocr_mode_to_str(ocr_mode: &OcrMode) -> &'static str {
+    match ocr_mode {
+        OcrMode::Auto => "auto",
+        OcrMode::Always => "always",
+        OcrMode::Off => "off",
+    }
+}
+
+fn build_converter_args(
+    params: &ConversionParams,
+    output_dir: &Path,
+    ocr_cache_dir: &Path,
+) -> Vec<String> {
     let mut args = vec![
         "--input".to_string(),
         params.file_path.clone(),
@@ -43,6 +56,10 @@ fn build_converter_args(params: &ConversionParams, output_dir: &Path) -> Vec<Str
     args.push(image_format_to_str(&params.image_format).to_string());
     args.push("--reading-order".to_string());
     args.push(reading_order_to_str(&params.reading_order).to_string());
+    args.push("--ocr-mode".to_string());
+    args.push(ocr_mode_to_str(&params.ocr_mode).to_string());
+    args.push("--ocr-cache-dir".to_string());
+    args.push(ocr_cache_dir.to_string_lossy().to_string());
     args
 }
 
@@ -65,6 +82,7 @@ pub fn spawn_converter(
     sidecar_path: &Path,
     python_path: &Path,
     jre_path: &Path,
+    ocr_cache_dir: &Path,
 ) -> Result<Child, String> {
     if !sidecar_path.is_file() {
         return Err(format!(
@@ -80,7 +98,7 @@ pub fn spawn_converter(
         .parent()
         .ok_or_else(|| "Cannot determine parent directory of input file".to_string())?;
 
-    let args = build_converter_args(params, output_dir);
+    let args = build_converter_args(params, output_dir, ocr_cache_dir);
     let mut command = Command::new(python_path);
     command.arg(sidecar_path).args(&args);
 
@@ -441,19 +459,27 @@ mod tests {
             password: Some("top secret".to_string()),
             image_format: ImageFormat::Png,
             reading_order: ReadingOrder::Off,
+            ocr_mode: OcrMode::Always,
             overwrite: false,
         }
     }
 
     #[test]
     fn test_build_converter_args_keeps_password_out_of_command_line() {
-        let args = build_converter_args(&sample_params(), Path::new(r"C:\docs\converted"));
+        let args = build_converter_args(
+            &sample_params(),
+            Path::new(r"C:\docs\converted"),
+            Path::new(r"C:\cache\ocr"),
+        );
         assert!(!args.iter().any(|value| value == "--password"));
         assert!(!args.iter().any(|value| value == "top secret"));
         assert!(!args.iter().any(|value| value == "--format"));
         assert!(args.iter().any(|value| value == "1-3"));
         assert!(args.iter().any(|value| value == "--reading-order"));
         assert!(args.iter().any(|value| value == "off"));
+        assert!(args.iter().any(|value| value == "--ocr-mode"));
+        assert!(args.iter().any(|value| value == "always"));
+        assert!(args.iter().any(|value| value == r"C:\cache\ocr"));
     }
 
     #[test]

@@ -21,6 +21,8 @@ pub struct ConversionParams {
     pub image_format: ImageFormat,
     pub reading_order: ReadingOrder,
     #[serde(default)]
+    pub ocr_mode: OcrMode,
+    #[serde(default)]
     pub overwrite: bool,
 }
 
@@ -37,6 +39,16 @@ pub enum ImageFormat {
 #[serde(rename_all = "camelCase")]
 pub enum ReadingOrder {
     Xycut,
+    Off,
+}
+
+/// Controls whether image-only pages are sent through local OCR.
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum OcrMode {
+    #[default]
+    Auto,
+    Always,
     Off,
 }
 

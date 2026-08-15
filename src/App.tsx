@@ -7,8 +7,10 @@ import { ConversionWorkspace } from "./components/ConversionWorkspace";
 import { ConvertButton } from "./components/ConvertButton";
 import { FileSelector } from "./components/FileSelector";
 import { StatusBar } from "./components/StatusBar";
+import { ThemeToggle } from "./components/ThemeToggle";
 import { buildConversionParams, markdownOutputName } from "./conversion";
-import { AppScreen, ConsoleMessage, ConversionResult, FileInfo, ImageFormat, ReadingOrder } from "./types";
+import { applyTheme, getInitialTheme } from "./theme";
+import { AppScreen, ConsoleMessage, ConversionResult, FileInfo, ImageFormat, OcrMode, ReadingOrder } from "./types";
 
 interface WorkspaceState {
   pdfUrl: string;
@@ -17,12 +19,14 @@ interface WorkspaceState {
 }
 
 function App() {
+  const [theme, setTheme] = useState(getInitialTheme);
   const [screen, setScreen] = useState<AppScreen>("upload");
   const [selectedFile, setSelectedFile] = useState<FileInfo | null>(null);
   const [pageRange, setPageRange] = useState("");
   const [password, setPassword] = useState("");
   const [imageFormat, setImageFormat] = useState<ImageFormat>("png");
   const [readingOrder, setReadingOrder] = useState<ReadingOrder>("xycut");
+  const [ocrMode, setOcrMode] = useState<OcrMode>("auto");
   const [pageRangeError, setPageRangeError] = useState<string | null>(null);
   const [pageRangePending, setPageRangePending] = useState(false);
   const [isConverting, setIsConverting] = useState(false);
@@ -30,6 +34,14 @@ function App() {
   const [workspace, setWorkspace] = useState<WorkspaceState | null>(null);
   const [consoleVisible, setConsoleVisible] = useState(false);
   const [consoleMessages, setConsoleMessages] = useState<ConsoleMessage[]>([]);
+
+  useEffect(() => {
+    applyTheme(theme);
+  }, [theme]);
+
+  const toggleTheme = useCallback(() => {
+    setTheme((current) => current === "dark" ? "light" : "dark");
+  }, []);
 
   useEffect(() => {
     const unlisten = listen<{ timestamp: number; level: string; message: string }>(
@@ -51,8 +63,8 @@ function App() {
   }, [workspace?.pdfUrl]);
 
   const conversionParams = useMemo(
-    () => selectedFile ? buildConversionParams(selectedFile, { pageRange, password, imageFormat, readingOrder }) : null,
-    [selectedFile, pageRange, password, imageFormat, readingOrder],
+    () => selectedFile ? buildConversionParams(selectedFile, { pageRange, password, imageFormat, readingOrder, ocrMode }) : null,
+    [selectedFile, pageRange, password, imageFormat, readingOrder, ocrMode],
   );
   const canConvert = Boolean(selectedFile && !pageRangeError && !pageRangePending && !isConverting);
 
@@ -61,6 +73,7 @@ function App() {
     setPassword("");
     setImageFormat("png");
     setReadingOrder("xycut");
+    setOcrMode("auto");
     setPageRangeError(null);
     setPageRangePending(false);
     setConversionResult(null);
@@ -111,6 +124,8 @@ function App() {
         pdfUrl={workspace.pdfUrl}
         markdown={workspace.markdown}
         outputPath={workspace.outputPath}
+        theme={theme}
+        onThemeToggle={toggleTheme}
         onChooseAnother={chooseAnother}
         onBackToOptions={() => setScreen("options")}
       />
@@ -120,6 +135,7 @@ function App() {
   if (screen === "upload") {
     return (
       <main className="upload-screen">
+        <ThemeToggle theme={theme} onToggle={toggleTheme} floating />
         <div className="ambient ambient-one" />
         <div className="ambient ambient-two" />
         <section className="upload-card">
@@ -144,7 +160,10 @@ function App() {
     <main className="options-screen">
       <header className="options-header">
         <div className="brand"><span className="brand-mark">M</span><strong>PDF2MD</strong></div>
-        <span className="step-label">Step 2 of 2 · Configure</span>
+        <div className="options-header-actions">
+          <ThemeToggle theme={theme} onToggle={toggleTheme} />
+          <span className="step-label">Step 2 of 2 · Configure</span>
+        </div>
       </header>
       <section className="options-card">
         <div className="selected-file-card">
@@ -159,6 +178,7 @@ function App() {
           password={password}
           imageFormat={imageFormat}
           readingOrder={readingOrder}
+          ocrMode={ocrMode}
           pageRangeError={pageRangeError}
           maxPages={selectedFile?.pageCount ?? null}
           disabled={isConverting}
@@ -166,6 +186,7 @@ function App() {
           onPasswordChange={setPassword}
           onImageFormatChange={setImageFormat}
           onReadingOrderChange={setReadingOrder}
+          onOcrModeChange={setOcrMode}
         />
 
         <div className="destination-note"><span aria-hidden="true">↳</span><p><strong>Saved beside the PDF</strong><br />No output folder is created. The Markdown file uses the PDF's name.</p></div>

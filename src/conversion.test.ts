@@ -35,12 +35,14 @@ describe("buildConversionParams", () => {
       password: "secret",
       imageFormat: "jpeg",
       readingOrder: "off",
+      ocrMode: "always",
     })).toEqual({
       filePath: file.path,
       pageRange: "1-3",
       password: "secret",
       imageFormat: "jpeg",
       readingOrder: "off",
+      ocrMode: "always",
       overwrite: false,
     });
   });
@@ -51,6 +53,7 @@ describe("buildConversionParams", () => {
       password: "",
       imageFormat: "png",
       readingOrder: "xycut",
+      ocrMode: "auto",
     });
     expect(params.pageRange).toBeNull();
     expect(params.password).toBeNull();

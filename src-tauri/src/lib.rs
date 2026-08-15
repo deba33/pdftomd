@@ -16,6 +16,7 @@ pub fn run() {
             commands::validate_page_range,
             commands::read_pdf_preview,
             commands::read_markdown_output,
+            commands::save_markdown_output,
             commands::read_output_asset
         ])
         .run(tauri::generate_context!())

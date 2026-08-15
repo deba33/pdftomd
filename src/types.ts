@@ -1,5 +1,6 @@
 export type ImageFormat = "png" | "jpeg";
 export type ReadingOrder = "xycut" | "off";
+export type OcrMode = "auto" | "always" | "off";
 
 export interface FileInfo {
   name: string;
@@ -15,6 +16,7 @@ export interface ConversionParams {
   password: string | null;
   imageFormat: ImageFormat;
   readingOrder: ReadingOrder;
+  ocrMode: OcrMode;
   overwrite: boolean;
 }
 

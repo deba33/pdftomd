@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { validationMaxPages } from "../conversion";
-import { ImageFormat, ReadingOrder, ValidationResult } from "../types";
+import { ImageFormat, OcrMode, ReadingOrder, ValidationResult } from "../types";
 
 interface ConversionSettingsProps {
   pageRange: string;
   password: string;
   imageFormat: ImageFormat;
   readingOrder: ReadingOrder;
+  ocrMode: OcrMode;
   pageRangeError: string | null;
   maxPages: number | null;
   disabled?: boolean;
@@ -19,6 +20,7 @@ interface ConversionSettingsProps {
   onPasswordChange: (password: string) => void;
   onImageFormatChange: (format: ImageFormat) => void;
   onReadingOrderChange: (readingOrder: ReadingOrder) => void;
+  onOcrModeChange: (ocrMode: OcrMode) => void;
 }
 
 export function ConversionSettings({
@@ -26,6 +28,7 @@ export function ConversionSettings({
   password,
   imageFormat,
   readingOrder,
+  ocrMode,
   pageRangeError,
   maxPages,
   disabled = false,
@@ -33,6 +36,7 @@ export function ConversionSettings({
   onPasswordChange,
   onImageFormatChange,
   onReadingOrderChange,
+  onOcrModeChange,
 }: ConversionSettingsProps) {
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const validationRef = useRef(0);
@@ -95,6 +99,53 @@ export function ConversionSettings({
       </div>
 
       <div className="settings-grid">
+        <div className="setting-group setting-wide">
+          <fieldset disabled={disabled}>
+            <legend>Scanned document OCR</legend>
+            <div className="choice-cards three-up">
+              <label className={ocrMode === "auto" ? "choice active" : "choice"}>
+                <input
+                  type="radio"
+                  name="ocrMode"
+                  checked={ocrMode === "auto"}
+                  onChange={() => onOcrModeChange("auto")}
+                />
+                <span>
+                  <strong>Auto-detect</strong>
+                  <small>OCR image-only pages when needed</small>
+                </span>
+              </label>
+              <label className={ocrMode === "always" ? "choice active" : "choice"}>
+                <input
+                  type="radio"
+                  name="ocrMode"
+                  checked={ocrMode === "always"}
+                  onChange={() => onOcrModeChange("always")}
+                />
+                <span>
+                  <strong>Always use OCR</strong>
+                  <small>For photographed or scanned pages</small>
+                </span>
+              </label>
+              <label className={ocrMode === "off" ? "choice active" : "choice"}>
+                <input
+                  type="radio"
+                  name="ocrMode"
+                  checked={ocrMode === "off"}
+                  onChange={() => onOcrModeChange("off")}
+                />
+                <span>
+                  <strong>OCR off</strong>
+                  <small>Fastest for selectable PDF text</small>
+                </span>
+              </label>
+            </div>
+            <p className="setting-help ocr-help">
+              English OCR runs locally. The first OCR conversion downloads model files and can take several minutes.
+            </p>
+          </fieldset>
+        </div>
+
         <div className="setting-group setting-wide">
           <fieldset disabled={disabled}>
             <legend>Reading order</legend>

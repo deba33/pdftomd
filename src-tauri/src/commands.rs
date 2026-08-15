@@ -242,6 +242,27 @@ pub fn read_markdown_output(file_path: String) -> Result<String, String> {
         .map_err(|error| format!("Failed to read Markdown output: {}", error))
 }
 
+/// Saves edited Markdown back to the generated sibling file.
+#[tauri::command]
+pub fn save_markdown_output(file_path: String, markdown: String) -> Result<(), String> {
+    let pdf_path = Path::new(&file_path);
+    check_file_accessible(pdf_path)?;
+    if !validate_pdf_header(pdf_path)? {
+        return Err("Not a recognized PDF format".to_string());
+    }
+    if markdown.len() as u64 > MAX_MARKDOWN_PREVIEW_BYTES {
+        return Err(format!(
+            "Markdown output is too large to save (maximum {} MB)",
+            MAX_MARKDOWN_PREVIEW_BYTES / 1024 / 1024
+        ));
+    }
+
+    let markdown_path = file_ops::markdown_output_path(pdf_path)?;
+    check_file_accessible(&markdown_path)?;
+    std::fs::write(&markdown_path, markdown)
+        .map_err(|error| format!("Failed to save Markdown output: {}", error))
+}
+
 /// Reads a generated image referenced by the Markdown preview.
 #[tauri::command]
 pub fn read_output_asset(file_path: String, relative_path: String) -> Result<Response, String> {
@@ -306,11 +327,27 @@ pub async fn start_conversion(
     // 9. Resolve bundled JRE path (falls back to system JAVA_HOME in dev)
     let jre_path = resolve_jre_path(&resource_dir);
 
+    // OCR model downloads are stored in app-local data so subsequent OCR runs
+    // can work offline without writing into the installation directory.
+    let ocr_cache_dir = app
+        .path()
+        .app_local_data_dir()
+        .map_err(|e| format!("Cannot resolve OCR cache directory: {}", e))?
+        .join("ocr-models");
+    std::fs::create_dir_all(&ocr_cache_dir)
+        .map_err(|e| format!("Cannot create OCR cache directory: {}", e))?;
+
     // Process creation, pipe reads, and wait() are blocking operations. Keep them
     // off Tauri's async worker so a long conversion cannot stall other commands.
     tauri::async_runtime::spawn_blocking(move || {
         // 10. Spawn converter sidecar with resolved paths
-        let mut child = sidecar::spawn_converter(&params, &sidecar_path, &python_path, &jre_path)?;
+        let mut child = sidecar::spawn_converter(
+            &params,
+            &sidecar_path,
+            &python_path,
+            &jre_path,
+            &ocr_cache_dir,
+        )?;
 
         // 11. Drain stderr on a background thread (prevents the child from blocking
         //     on a full pipe, and captures diagnostics for failure reporting)
@@ -438,6 +475,36 @@ mod tests {
                 .expect("fixture image should canonicalize")
         );
 
+        std::fs::remove_dir_all(root).expect("fixture directory should be removed");
+    }
+
+    #[test]
+    fn test_save_markdown_output_updates_generated_sibling() {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("system clock should be after Unix epoch")
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "pdftomd-save-markdown-{}-{}",
+            std::process::id(),
+            unique
+        ));
+        let pdf_path = root.join("input.pdf");
+        let markdown_path = root.join("input.md");
+        std::fs::create_dir_all(&root).expect("fixture directory should be created");
+        std::fs::write(&pdf_path, b"%PDF-1.7").expect("fixture PDF should be written");
+        std::fs::write(&markdown_path, "# Old").expect("fixture Markdown should be written");
+
+        save_markdown_output(
+            pdf_path.to_string_lossy().into_owned(),
+            "# Edited\n".to_string(),
+        )
+        .expect("edited Markdown should save");
+
+        assert_eq!(
+            std::fs::read_to_string(&markdown_path).expect("saved Markdown should be readable"),
+            "# Edited\n"
+        );
         std::fs::remove_dir_all(root).expect("fixture directory should be removed");
     }
 }

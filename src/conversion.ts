@@ -2,6 +2,7 @@ import {
   ConversionParams,
   FileInfo,
   ImageFormat,
+  OcrMode,
   ReadingOrder,
 } from "./types";
 
@@ -22,6 +23,7 @@ interface ConversionOptions {
   password: string;
   imageFormat: ImageFormat;
   readingOrder: ReadingOrder;
+  ocrMode: OcrMode;
 }
 
 export function buildConversionParams(
@@ -34,6 +36,7 @@ export function buildConversionParams(
     password: options.password || null,
     imageFormat: options.imageFormat,
     readingOrder: options.readingOrder,
+    ocrMode: options.ocrMode,
     overwrite: false,
   };
 }

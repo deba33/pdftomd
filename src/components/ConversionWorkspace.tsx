@@ -1,9 +1,16 @@
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { FileInfo, MarkdownViewMode } from "../types";
+import { AppTheme } from "../theme";
 import { clampSplitPercent, imageMimeType, normalizeMarkdownAssetPath } from "../workspace";
+import { ThemeToggle } from "./ThemeToggle";
+
+const MarkdownEditor = lazy(async () => {
+  const module = await import("./MarkdownEditor");
+  return { default: module.MarkdownEditor };
+});
 
 interface MarkdownImageProps {
   filePath: string;
@@ -50,15 +57,77 @@ interface ConversionWorkspaceProps {
   pdfUrl: string;
   markdown: string;
   outputPath: string;
+  theme: AppTheme;
+  onThemeToggle: () => void;
   onChooseAnother: () => void;
   onBackToOptions: () => void;
 }
 
-export function ConversionWorkspace({ file, pdfUrl, markdown, outputPath, onChooseAnother, onBackToOptions }: ConversionWorkspaceProps) {
+type SaveState = "idle" | "saving" | "saved" | "error";
+
+export function ConversionWorkspace({ file, pdfUrl, markdown, outputPath, theme, onThemeToggle, onChooseAnother, onBackToOptions }: ConversionWorkspaceProps) {
   const [viewMode, setViewMode] = useState<MarkdownViewMode>("preview");
   const [splitPercent, setSplitPercent] = useState(50);
   const [dragging, setDragging] = useState(false);
+  const [draftMarkdown, setDraftMarkdown] = useState(markdown);
+  const [savedMarkdown, setSavedMarkdown] = useState(markdown);
+  const [saveState, setSaveState] = useState<SaveState>("idle");
+  const [saveError, setSaveError] = useState<string | null>(null);
   const splitRef = useRef<HTMLDivElement>(null);
+  const saveInFlightRef = useRef(false);
+  const isDirty = draftMarkdown !== savedMarkdown;
+
+  useEffect(() => {
+    setDraftMarkdown(markdown);
+    setSavedMarkdown(markdown);
+    setSaveState("idle");
+    setSaveError(null);
+  }, [markdown, outputPath]);
+
+  const saveMarkdown = useCallback(async () => {
+    if (!isDirty || saveInFlightRef.current) return;
+    const contentToSave = draftMarkdown;
+    saveInFlightRef.current = true;
+    setSaveState("saving");
+    setSaveError(null);
+    try {
+      await invoke("save_markdown_output", {
+        filePath: file.path,
+        markdown: contentToSave,
+      });
+      setSavedMarkdown(contentToSave);
+      setSaveState("saved");
+    } catch (error) {
+      setSaveState("error");
+      setSaveError(String(error));
+    } finally {
+      saveInFlightRef.current = false;
+    }
+  }, [draftMarkdown, file.path, isDirty]);
+
+  useEffect(() => {
+    const handleSaveShortcut = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
+        event.preventDefault();
+        void saveMarkdown();
+      }
+    };
+    window.addEventListener("keydown", handleSaveShortcut);
+    return () => window.removeEventListener("keydown", handleSaveShortcut);
+  }, [saveMarkdown]);
+
+  useEffect(() => {
+    if (!isDirty) return;
+    const warnBeforeClose = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+    };
+    window.addEventListener("beforeunload", warnBeforeClose);
+    return () => window.removeEventListener("beforeunload", warnBeforeClose);
+  }, [isDirty]);
+
+  const navigateAway = useCallback((action: () => void) => {
+    if (!isDirty || window.confirm("Discard the unsaved Markdown changes?")) action();
+  }, [isDirty]);
 
   useEffect(() => {
     if (!dragging) return;
@@ -82,8 +151,9 @@ export function ConversionWorkspace({ file, pdfUrl, markdown, outputPath, onChoo
         <div className="brand compact"><span className="brand-mark">M</span><strong>PDF2MD</strong></div>
         <div className="workspace-file"><strong>{file.name}</strong><span title={outputPath}>{outputPath}</span></div>
         <div className="workspace-actions">
-          <button className="secondary-button" onClick={onBackToOptions}>Options</button>
-          <button className="primary-button small" onClick={onChooseAnother}>New PDF</button>
+          <ThemeToggle theme={theme} onToggle={onThemeToggle} />
+          <button className="secondary-button" onClick={() => navigateAway(onBackToOptions)}>Options</button>
+          <button className="primary-button small" onClick={() => navigateAway(onChooseAnother)}>New PDF</button>
         </div>
       </header>
 
@@ -115,16 +185,43 @@ export function ConversionWorkspace({ file, pdfUrl, markdown, outputPath, onChoo
           }}
         ><span /></div>
 
-        <section className="markdown-pane" aria-label="Markdown output">
+        <section className={`markdown-pane${isDirty ? " is-dirty" : ""}`} aria-label="Markdown output">
           <div className="pane-heading markdown-toolbar">
-            <span>Markdown</span>
-            <div className="view-toggle" role="tablist" aria-label="Markdown display mode">
-              <button role="tab" aria-selected={viewMode === "source"} className={viewMode === "source" ? "active" : ""} onClick={() => setViewMode("source")}>Source</button>
-              <button role="tab" aria-selected={viewMode === "preview"} className={viewMode === "preview" ? "active" : ""} onClick={() => setViewMode("preview")}>Preview</button>
+            <div className="markdown-title">
+              <span>Markdown</span>
+              {isDirty && <small className="unsaved-label">Unsaved changes</small>}
+              {!isDirty && saveState === "saved" && <small className="saved-label">Saved</small>}
+              {saveState === "error" && <small className="save-error" title={saveError ?? undefined}>Save failed</small>}
+            </div>
+            <div className="markdown-toolbar-actions">
+              <button
+                type="button"
+                className="save-button"
+                onClick={() => { void saveMarkdown(); }}
+                disabled={!isDirty || saveState === "saving"}
+                title="Save Markdown (Ctrl+S)"
+              >
+                {saveState === "saving" ? "Saving…" : "Save"}
+              </button>
+              <div className="view-toggle" role="tablist" aria-label="Markdown display mode">
+                <button role="tab" aria-selected={viewMode === "source"} className={viewMode === "source" ? "active" : ""} onClick={() => setViewMode("source")}>Source</button>
+                <button role="tab" aria-selected={viewMode === "preview"} className={viewMode === "preview" ? "active" : ""} onClick={() => setViewMode("preview")}>Preview</button>
+              </div>
             </div>
           </div>
           {viewMode === "source" ? (
-            <pre className="markdown-source"><code>{markdown}</code></pre>
+            <Suspense fallback={<div className="editor-loading">Loading Markdown editor…</div>}>
+              <MarkdownEditor
+                value={draftMarkdown}
+                theme={theme}
+                onChange={(value) => {
+                  setDraftMarkdown(value);
+                  setSaveState("idle");
+                  setSaveError(null);
+                }}
+                onSave={() => { void saveMarkdown(); }}
+              />
+            </Suspense>
           ) : (
             <article className="markdown-preview">
               <Markdown
@@ -133,7 +230,7 @@ export function ConversionWorkspace({ file, pdfUrl, markdown, outputPath, onChoo
                   img: ({ src, alt }) => <MarkdownImage filePath={file.path} src={src} alt={alt} />,
                   a: ({ children, href }) => <span className="preview-link" title={href}>{children}</span>,
                 }}
-              >{markdown}</Markdown>
+              >{draftMarkdown}</Markdown>
             </article>
           )}
         </section>
