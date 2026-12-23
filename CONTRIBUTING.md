@@ -36,6 +36,7 @@ ONNX Runtime is downloaded by the `ort` crate during the first build.
 | `crates/pdftomd-app` | The GPUI desktop app. |
 | `assets/` | Icons. |
 | `scripts/` | PDFium download and release packaging. |
+| `installer/` | Inno Setup script for the Windows installer (built by `scripts/package.ps1`). |
 
 The UI design is kept in a FigCraft file outside version control; match the existing colours (`crates/pdftomd-app/src/theme.rs`) and components (`ui.rs`) when changing the UI.
 
