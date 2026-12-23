@@ -1,15 +1,15 @@
 <div align="center">
-  <img src="src-tauri/icons/128x128.png" alt="PDF2MD logo" width="96" height="96">
+  <img src="assets/icons/128x128.png" alt="PDF2MD logo" width="96" height="96">
   <h1>PDF2MD</h1>
-  <p>A local Windows desktop application for converting PDF documents into Markdown.</p>
+  <p>A native Windows desktop app that converts PDF documents into Markdown, locally.</p>
 </div>
 
 ## Overview
 
-PDF2MD is a Tauri application for Windows 10 and Windows 11. It converts a selected PDF into Markdown on the local computer and provides a side-by-side workspace for comparing the original document with the generated result.
+PDF2MD converts a PDF into Markdown on your computer and shows the original and the result side by side. It is written entirely in Rust: the window is drawn with [GPUI](https://github.com/zed-industries/gpui) and [GPUI Kit](https://gpui-kit.com), and PDFs are read with [PDFium](https://pdfium.googlesource.com/pdfium/).
 
 > [!IMPORTANT]
-> **Platform disclaimer:** PDF2MD has been tested only on Windows 11. Windows 10 is an intended target platform, but it has not yet been verified.
+> Version 0.2 is a rewrite of the earlier Tauri + Python app (0.1.x) in Rust. OCR, table and formula recognition run locally with ONNX models that the app downloads on first use.
 
 The Markdown file is saved beside the source PDF:
 
@@ -17,212 +17,112 @@ The Markdown file is saved beside the source PDF:
 documents/
 ├── report.pdf
 ├── report.md
-└── report_images/     # Created when the PDF contains extracted images
+└── report_images/     # Created when the PDF contains images
 ```
-
-PDF2MD produces Markdown only. HTML and hybrid output modes are not included.
 
 ## Features
 
-- Native PDF selection dialog.
-- Automatic page-layout and multi-column reading-order detection.
-- Optional PDF internal reading order when layout detection gives poor results.
-- Page-range selection for partial conversion.
-- Password support for encrypted PDFs.
-- PNG or JPEG output for extracted images.
-- Bold and italic Markdown restoration from embedded font metadata in digital PDFs.
-- Automatic local OCR for image-only PDFs, scanned documents, and photographed printed pages.
-- Conservative perspective, skew, and illumination correction before OCR.
-- Existing Markdown overwrite confirmation.
-- Resizable PDF and Markdown comparison panels.
-- Markdown source and rendered preview modes.
-- Local conversion without uploading documents to an external service.
+- Start screen with drag and drop, **Choose PDF…** (Ctrl+O) and recent files.
+- Fast PDF viewer that renders only the visible pages, with zoom.
+- Reading order with column detection (recursive XY-cut), or the PDF's own order.
+- Headings from font sizes, bold/italic, bullet and numbered lists, code blocks, de-hyphenation, and removal of repeated headers, footers and page numbers.
+- Embedded images saved as PNG or JPEG and linked from the Markdown.
+- **OCR for scanned and photographed pages** with PP-OCRv6 small (50 languages), offered automatically when a PDF has scanned pages.
+- **Tables** found by PP-DocLayout_plus-L and rebuilt as Markdown tables with SLANet_plus, in digital and scanned PDFs (optional models).
+- **Formulas** converted to LaTeX (`$$ … $$`) with pix2text-mfr (optional model); charts and figures without embedded images are cropped from the page.
+- While converting, the page being read is highlighted and the Markdown appears as pages finish.
+- Page ranges (`1-5, 8`) and password-protected PDFs.
+- Markdown editor with line numbers and syntax highlighting, a rendered preview, Copy and Show in folder. Edits are saved with Ctrl+S.
+- Progress, time left and Cancel while converting; a log of every step.
+- Light and dark themes (Ctrl+Shift+L), following the system on first run.
 
-## Application workflow
+## Keyboard shortcuts
 
-1. Select **Upload PDF**.
-2. Configure OCR, reading order, page range, password, and image format.
-3. Select **Convert to Markdown**.
-4. Compare the PDF and Markdown in the resizable workspace.
-5. Switch the Markdown panel between **Source** and **Preview** as needed.
+| Keys | Action |
+| --- | --- |
+| Ctrl+O | Open a PDF |
+| Ctrl+Enter | Convert to Markdown |
+| Ctrl+S | Save edits to the Markdown file |
+| Ctrl+W | Close the PDF |
+| Ctrl+Shift+L | Switch light/dark theme |
 
-If automatic layout detection mixes or reverses columns, return to **Options**, choose **Use PDF internal order**, and convert again.
+## OCR models
 
-The default **Auto-detect** OCR mode keeps digital PDFs on the fast parser and switches image-only pages to English OCR. Choose **Always use OCR** for known scans or photographed documents, or **OCR off** when only selectable PDF text should be processed.
+Models are downloaded once into `%LOCALAPPDATA%\PDF2MD\models` (or `PDFTOMD_MODELS_DIR`), pinned to exact revisions and checked by size and SHA-256. The app offers them when a PDF needs OCR; **Get models…** / **Manage models…** under OCR opens the same dialog.
+
+| Pack | Models | Size | Licence | Used for |
+| --- | --- | --- | --- | --- |
+| Text recognition | PP-OCRv6 small det + rec | ≈ 31 MB | Apache-2.0 | Scanned pages |
+| Layout and tables (optional) | PP-DocLayout_plus-L, SLANet_plus | ≈ 138 MB | Apache-2.0 | Tables, figures, titles, headers/footers |
+| Math formulas (optional) | pix2text-mfr 1.5 | ≈ 120 MB | MIT | Formula images → LaTeX |
+
+Models run with ONNX Runtime on the computer itself; no document leaves it.
+
+### GPU acceleration
+
+When the computer has a DirectX 12 GPU (NVIDIA, AMD or Intel, on Windows 10 or 11), the models run on it through DirectML; otherwise they run on the CPU. Nothing needs installing: the GPU is detected when the app starts, and a model that can't run on the GPU falls back to the CPU automatically. **Use the GPU when available** in the models dialog turns it off. The status bar shows which device is in use.
+
+The GPU pays off on longer documents: on an RTX 4050 laptop, 60 pages with tables converted in 29 s on the GPU against 42 s on the CPU, while very short jobs are dominated by the GPU's one-time setup (about 4 s).
 
 ## Architecture
 
 ```mermaid
-flowchart TD
-    User["User"] --> UI["React + TypeScript UI"]
-    UI -->|"Tauri IPC"| Rust["Tauri + Rust command layer"]
-    Rust -->|"Spawns process and passes options"| Python["Python converter sidecar"]
-    Python --> Scan{"Image-only page detected?"}
-    Scan -->|"No"| ODL["OpenDataLoader PDF fast parser"]
-    Scan -->|"Yes"| Prep["Perspective, skew, and lighting correction"]
-    Prep --> OCR["Local Docling + EasyOCR backend"]
-    OCR --> ODL
-    ODL -->|"Uses for fast parsing"| Java["Bundled Java runtime"]
-    ODL --> Output["Markdown + extracted images saved beside the PDF"]
-    Python -->|"JSON Lines progress and result"| Rust
-    Rust -->|"PDF and Markdown preview data"| UI
+flowchart LR
+    UI["pdftomd (GPUI app)"] -->|"PageRenderer thread"| Render["Page images for the viewer"]
+    UI -->|"conversion thread + progress channel"| Core["pdftomd-core"]
+    Core --> Extract["extract: PDFium text layer + images"]
+    Core -->|"PageAnalyzer"| Ocr["pdftomd-ocr: OCR, layout, tables, formulas"]
+    Extract --> Layout["layout: reading order, blocks, headings"]
+    Ocr --> Layout
+    Layout --> Md["markdown: CommonMark/GFM output"]
+    Md --> Files["report.md + report_images/"]
 ```
 
-| Layer | Responsibility |
+| Crate | Responsibility |
 | --- | --- |
-| React and TypeScript | Upload, conversion settings, progress, PDF viewer, and Markdown workspace |
-| Tauri and Rust | Native dialogs, input validation, process management, file access, and preview IPC |
-| Python sidecar | Detects scans, normalizes photographed pages, manages local OCR, and reports structured progress and errors |
-| OpenDataLoader PDF, Docling, EasyOCR, and Java | PDF parsing, OCR, reading order, Markdown generation, and image extraction |
+| `crates/pdftomd-core` | PDF loading, text and image extraction, reading order, Markdown rendering, applying OCR/layout results, validation |
+| `crates/pdftomd-ocr` | Model catalogue and downloads; ONNX inference for text detection/recognition, layout, table structure and formulas |
+| `crates/pdftomd-app` | The desktop window: title bar, options, PDF viewer, editor/preview, models dialog, log, status, themes |
 
-## Requirements
-
-For application development:
-
-- Windows 10 or Windows 11, 64-bit.
-- Node.js and npm.
-- Rust stable with the Windows MSVC toolchain.
-- Microsoft Edge WebView2.
-- Python 3.13 with the locked OCR runtime and a compatible Java runtime, or the prepared bundled runtimes described in the bundling guide.
-
-The distributable installer includes the required Python and Java runtimes when the bundling directories are prepared correctly.
-
-OCR is local, but its English model files are downloaded on first use and cached under the application's local-data directory. The first OCR conversion therefore requires an internet connection and may take several minutes. Later OCR conversions reuse the cache and can run offline. PDFs and recognized text are never uploaded.
+The UI design lives in `.design/ui_design.figcraft` (FigCraft), with light and dark versions of every screen.
 
 ## Development
 
-Install the frontend dependencies:
+Requirements: Windows 10 or 11, Rust 1.92 or newer, and Visual Studio 2022 Build Tools with the C++ workload.
 
-```powershell
-npm install
+```sh
+# once: download PDFium into vendor/pdfium (Git Bash)
+sh scripts/fetch-pdfium.sh
+
+# run the app (optionally with a PDF to open)
+cargo run -p pdftomd
+cargo run -p pdftomd -- "D:\path\to\file.pdf"
+
+# tests (the model tests skip unless the models are in target/test-models)
+cargo run -p pdftomd-ocr --example models -- download text layout math   # with PDFTOMD_MODELS_DIR=target/test-models
+cargo test --workspace
+
+# convert from the command line with OCR, tables and formulas (writes the .md beside the PDF, replacing it)
+cargo run --release -p pdftomd-ocr --example convert -- "D:\path\to\file.pdf" --pages 1-10 --ocr auto
+
+# release zip in dist\ (PDF2MD.exe, pdfium.dll, DirectML.dll)
+# CPU-only command-line run: add --cpu to the convert example
+pwsh scripts\package.ps1
 ```
 
-Run the complete Tauri application:
+PDFium is found in this order: `PDFTOMD_PDFIUM_DIR`, a `pdfium` folder beside the executable, the executable's folder, then `vendor/pdfium/bin` in the checkout.
 
-```powershell
-npm run tauri dev
-```
+## Roadmap
 
-The frontend can be started independently with `npm run dev`, but conversion commands require the Tauri desktop runtime and will not work in a normal browser tab.
+1. Optional high-quality mode with a vision-language OCR model (PaddleOCR-VL).
+2. Installer.
 
-## Testing
+## Contributing
 
-Run every automated test suite:
+Contributions are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, tests, code style and the pull request process.
 
-```powershell
-npm run test:all
-```
+## License
 
-Run an individual suite:
+PDF2MD is free and open source under the [MIT License](LICENSE): you may use, copy, modify and distribute it, including in commercial work, as long as the licence notice is kept.
 
-```powershell
-npm test
-npm run test:python
-npm run test:rust
-```
-
-Run additional build and Rust quality checks:
-
-```powershell
-npm run build
-cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
-```
-
-## Building the Windows installer
-
-The installer requires the portable Python environment, Java runtime, and converter sidecar to be bundled with the application. Follow the [Windows bundling guide](src-tauri/BUNDLING.md) before building a release.
-
-After preparing the runtimes, build the NSIS installer:
-
-```powershell
-npm run tauri build
-```
-
-The generated installer is written to:
-
-```text
-src-tauri/target/release/bundle/nsis/
-```
-
-## Project structure
-
-```text
-pdftomd/
-├── src/                         # React and TypeScript frontend
-│   ├── components/              # Upload, settings, status, and workspace UI
-│   ├── App.tsx                  # Application screen workflow
-│   ├── conversion.ts            # Frontend conversion parameter helpers
-│   └── workspace.ts             # Preview asset and split-panel helpers
-├── src-tauri/
-│   ├── src/                     # Rust commands, validation, and sidecar control
-│   ├── sidecar/converter.py     # Python conversion entry point
-│   ├── icons/                   # Application icon assets
-│   ├── BUNDLING.md              # Windows runtime and installer preparation
-│   └── tauri.conf.json          # Tauri window and bundle configuration
-├── tests/python/                # Python sidecar tests
-└── graphify-out/                # Generated codebase knowledge graph
-```
-
-## Knowledge graph for developers and AI agents
-
-The generated Graphify map in `graphify-out/` provides scoped codebase navigation. Prefer focused queries over reading the entire graph report:
-
-```powershell
-graphify query "How does PDF conversion reach the Markdown workspace?"
-graphify explain "start_conversion"
-graphify path "App" "converter.py"
-```
-
-After modifying source code, refresh the map with:
-
-```powershell
-graphify update .
-```
-
-## Troubleshooting
-
-### Columns are detected incorrectly
-
-Choose **Use PDF internal order** in the conversion options and run the conversion again. PDF reading order depends on how text and coordinates are stored in the original document.
-
-### A scanned PDF is still converted as images
-
-Return to **Options**, select **Always use OCR**, and convert again. Auto-detection intentionally requires both very little selectable text and a raster image so that blank digital pages do not start the much slower OCR engine.
-
-### OCR takes a long time on first use
-
-The first OCR conversion downloads English layout and recognition models and initializes the CPU pipeline. Keep the application open and check the conversion console for progress. Later conversions reuse the model cache.
-
-### OCR cannot start
-
-Confirm that the first OCR run has internet access and that the local application-data directory is writable. Rebuild development runtimes using the locked requirements in [BUNDLING.md](src-tauri/BUNDLING.md) if the error names a missing Python module.
-
-### Curved book pages are inaccurate
-
-PDF2MD corrects perspective, small rotation, shadows, and uneven lighting, but it does not currently dewarp strongly curved pages near a book gutter. Flatter photographs or scanner-generated PDFs produce better results.
-
-### Bold or italic formatting is still missing
-
-Digital PDFs retain emphasis when their embedded font metadata identifies bold or italic text. Styling may still be absent when text was converted to outlines, uses incorrect font metadata, or simulates bold by drawing glyphs multiple times. Scanned and photographed pages do not contain font metadata, so their OCR output remains plain text.
-
-### The Markdown file cannot be written
-
-Confirm that the PDF's directory is writable and that the existing Markdown file is not open exclusively in another application.
-
-### The application asks before replacing output
-
-PDF2MD will not overwrite an existing sibling `.md` file without confirmation. Accept the prompt to reconvert the document using the same output name.
-
-### The converter runtime is missing during development
-
-Prepare the local or bundled Python and Java environments by following [BUNDLING.md](src-tauri/BUNDLING.md).
-
-## Acknowledgements
-
-Special thanks to:
-
-- [Graphify](https://github.com/safishamsi/graphify) for the interactive codebase knowledge graph and developer navigation tools.
-- [OpenDataLoader PDF](https://github.com/opendataloader-project/opendataloader-pdf) for the local PDF parsing, reading-order analysis, Markdown generation, and image extraction engine.
-- [Docling](https://github.com/docling-project/docling) for document-layout analysis in the local scanned-PDF pipeline.
-- [EasyOCR](https://github.com/JaidedAI/EasyOCR) for local English text recognition on image-only pages.
-- [PyMuPDF](https://github.com/pymupdf/PyMuPDF) and [OpenCV](https://github.com/opencv/opencv-python) for PDF rendering and photographed-page preprocessing.
+Third-party components keep their own licences: PDFium (BSD-3-Clause and Apache-2.0), ONNX Runtime (MIT), GPUI and GPUI Kit (Apache-2.0), the PaddleOCR models (Apache-2.0) and pix2text-mfr (MIT).

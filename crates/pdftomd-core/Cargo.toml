@@ -1,0 +1,16 @@
+[package]
+name = "pdftomd-core"
+description = "PDF to Markdown conversion engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+thiserror.workspace = true
+image.workspace = true
+pdfium-render.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
