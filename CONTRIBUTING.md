@@ -21,7 +21,7 @@ Requirements: Windows 10 or 11, [Rust](https://rustup.rs) 1.92 or newer, and Vis
 ```sh
 git clone <your fork>
 cd pdftomd
-sh scripts/fetch-pdfium.sh      # downloads PDFium into vendor/ (Git Bash)
+powershell -ExecutionPolicy Bypass -File scripts\fetch-pdfium.ps1   # PDFium into vendor\ (or: sh scripts/fetch-pdfium.sh)
 cargo run -p pdftomd            # runs the app
 ```
 

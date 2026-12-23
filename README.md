@@ -36,37 +36,6 @@ documents/
 - Progress, time left and Cancel while converting; a log of every step.
 - Light and dark themes (Ctrl+Shift+L), following the system on first run.
 
-## Installation
-
-Requirements: 64-bit Windows 10 (version 1809 or later) or Windows 11. A DirectX 12 GPU is optional.
-
-1. Download `PDF2MD-<version>-setup.exe` from the [Releases](https://github.com/deba33/pdftomd/releases) page.
-2. Run it. By default it installs for the current user only and needs no administrator rights; choose **Install for all users** in the first dialog to install into `Program Files` instead.
-3. Pick the optional extras: a desktop shortcut, and **Convert with PDF2MD** in the right-click menu of PDF files.
-4. Start PDF2MD from the Start menu. The OCR models are downloaded the first time a PDF needs them.
-
-Upgrading: run the newer setup; it replaces the installed version and keeps your settings and models.
-
-Uninstalling: **Settings › Apps › Installed apps › PDF2MD › Uninstall**. The uninstaller asks whether to also delete the downloaded models and settings (`%LOCALAPPDATA%\PDF2MD` and `%APPDATA%\PDF2MD`).
-
-Unattended installs, from a command prompt:
-
-```bat
-:: current user, no prompts, with the right-click menu entry
-PDF2MD-0.2.0-setup.exe /VERYSILENT /SUPPRESSMSGBOXES /CURRENTUSER /TASKS="pdfcontextmenu"
-
-:: all users (run as administrator), with a desktop shortcut too
-PDF2MD-0.2.0-setup.exe /VERYSILENT /SUPPRESSMSGBOXES /ALLUSERS /TASKS="desktopicon,pdfcontextmenu"
-
-:: choose the folder and write a log
-PDF2MD-0.2.0-setup.exe /VERYSILENT /DIR="D:\Apps\PDF2MD" /LOG="%TEMP%\pdf2md-setup.log"
-
-:: silent uninstall (current-user install)
-"%LOCALAPPDATA%\Programs\PDF2MD\unins000.exe" /VERYSILENT /SUPPRESSMSGBOXES
-```
-
-A portable build, `PDF2MD-<version>-win-x64.zip`, is also published: unzip it anywhere and run `PDF2MD.exe`.
-
 ## Keyboard shortcuts
 
 | Keys | Action |
@@ -115,83 +84,113 @@ flowchart LR
 | `crates/pdftomd-ocr` | Model catalogue and downloads; ONNX inference for text detection/recognition, layout, table structure and formulas |
 | `crates/pdftomd-app` | The desktop window: title bar, options, PDF viewer, editor/preview, models dialog, log, status, themes |
 | `installer/` | Inno Setup script for the Windows installer |
-| `scripts/` | PDFium download and release packaging |
+| `scripts/` | PDFium download and packaging |
 
 The UI design lives in `.design/ui_design.figcraft` (FigCraft), with light and dark versions of every screen.
 
-## Development
+## Building from source
 
-Requirements: Windows 10 or 11, Rust 1.92 or newer, and Visual Studio 2022 Build Tools with the C++ workload.
+PDF2MD is distributed as source code only; no prebuilt binaries or installers are published. Build it yourself with the steps below.
+
+### 1. Install the tools
+
+Requirements: 64-bit Windows 10 (version 1809 or later) or Windows 11.
+
+```powershell
+# Git
+winget install --id Git.Git -e
+
+# Visual Studio 2022 Build Tools with the C++ workload (needed by the Rust compiler on Windows)
+winget install --id Microsoft.VisualStudio.2022.BuildTools -e --override "--quiet --wait --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
+
+# Rust (rustup), then open a new terminal
+winget install --id Rustlang.Rustup -e
+rustup default stable
+```
+
+Rust 1.92 or newer is required (`rustc --version`).
+
+### 2. Get the code and PDFium
+
+```powershell
+git clone https://github.com/deba33/pdftomd.git
+cd pdftomd
+
+# downloads PDFium into vendor\pdfium
+powershell -ExecutionPolicy Bypass -File scripts\fetch-pdfium.ps1
+# (or, in Git Bash: sh scripts/fetch-pdfium.sh)
+```
+
+### 3. Build and run
+
+```powershell
+# optimised build; the first build takes several minutes and downloads ONNX Runtime
+cargo build --release -p pdftomd
+
+# run it
+cargo run --release -p pdftomd
+# or open a PDF straight away
+cargo run --release -p pdftomd -- "D:\path\to\file.pdf"
+```
+
+The executable is `target\release\pdftomd.exe`. It finds `pdfium.dll` in the checkout's `vendor\pdfium\bin`; to run it from another folder, copy `pdfium.dll` and `target\release\DirectML.dll` beside it, or use the package step below. PDFium is looked up in this order: `PDFTOMD_PDFIUM_DIR`, a `pdfium` folder beside the executable, the executable's folder, then `vendor\pdfium\bin` in the checkout.
+
+The OCR models are downloaded by the app the first time a PDF needs them.
+
+### 4. Optional: make an installer or a portable folder for your own use
+
+`scripts/package.ps1` builds the release and puts everything needed into `dist\`. The installer is made with [Inno Setup 6](https://jrsoftware.org/isinfo.php) from `installer/pdf2md.iss`.
+
+```powershell
+# once: Inno Setup 6 (or set INNO_SETUP to the folder holding ISCC.exe)
+winget install --id JRSoftware.InnoSetup -e
+
+# installer and portable zip
+powershell -ExecutionPolicy Bypass -File scripts\package.ps1
+
+# portable zip only (no Inno Setup needed)
+powershell -ExecutionPolicy Bypass -File scripts\package.ps1 -SkipInstaller
+
+# reuse the existing target\release build
+powershell -ExecutionPolicy Bypass -File scripts\package.ps1 -SkipBuild
+```
+
+| Output in `dist\` | What it is |
+| --- | --- |
+| `PDF2MD-<version>-setup.exe` | Installer: per-user (no admin rights) or all-users install, Start menu entry, optional desktop shortcut and "Convert with PDF2MD" in the PDF right-click menu, uninstaller |
+| `PDF2MD-<version>-win-x64.zip` | Portable build: unzip anywhere and run `PDF2MD.exe` |
+| `PDF2MD-<version>-win-x64\` | The same files unpacked: `PDF2MD.exe`, `pdfium.dll`, `DirectML.dll`, `README.txt`, `licenses\` |
+
+The installer can also run unattended:
+
+```bat
+:: current user, no prompts, with the right-click menu entry
+PDF2MD-0.2.0-setup.exe /VERYSILENT /SUPPRESSMSGBOXES /CURRENTUSER /TASKS="pdfcontextmenu"
+
+:: silent uninstall of a current-user install
+"%LOCALAPPDATA%\Programs\PDF2MD\unins000.exe" /VERYSILENT /SUPPRESSMSGBOXES
+```
+
+Uninstalling asks whether to also delete the downloaded models and settings (`%LOCALAPPDATA%\PDF2MD` and `%APPDATA%\PDF2MD`).
+
+### Development
 
 ```sh
-# once: download PDFium into vendor/pdfium (Git Bash)
-sh scripts/fetch-pdfium.sh
-
-# run the app (optionally with a PDF to open)
-cargo run -p pdftomd
-cargo run -p pdftomd -- "D:\path\to\file.pdf"
-
 # tests (the model tests skip unless the models are in target/test-models)
-cargo run -p pdftomd-ocr --example models -- download text layout math   # with PDFTOMD_MODELS_DIR=target/test-models
+export PDFTOMD_MODELS_DIR="$PWD/target/test-models"
+cargo run -p pdftomd-ocr --example models -- download text layout math
 cargo test --workspace
 
 # convert from the command line with OCR, tables and formulas (writes the .md beside the PDF, replacing it)
 cargo run --release -p pdftomd-ocr --example convert -- "D:\path\to\file.pdf" --pages 1-10 --ocr auto
-
-# CPU-only command-line run: add --cpu to the convert example
+# add --cpu to keep the models off the GPU
 ```
 
-### Building the installer
-
-The installer is made with [Inno Setup 6](https://jrsoftware.org/isinfo.php) from `installer/pdf2md.iss`; `scripts/package.ps1` builds the release, stages the files and runs it.
-
-```powershell
-# once: install Inno Setup 6 (or set INNO_SETUP to the folder holding ISCC.exe)
-winget install --id JRSoftware.InnoSetup -e
-
-# once: PDFium (Git Bash)
-sh scripts/fetch-pdfium.sh
-
-# build the release, the installer and the portable zip
-pwsh scripts\package.ps1
-
-# variants
-pwsh scripts\package.ps1 -SkipInstaller   # zip only, no Inno Setup needed
-pwsh scripts\package.ps1 -SkipBuild       # reuse the existing target\release build
-```
-
-Outputs in `dist\`:
-
-| File | What it is |
-| --- | --- |
-| `PDF2MD-<version>-setup.exe` | Installer: per-user or all-users install, Start menu entry, optional desktop shortcut and PDF right-click entry, uninstaller |
-| `PDF2MD-<version>-win-x64.zip` | Portable build |
-| `PDF2MD-<version>-win-x64\` | The staged files: `PDF2MD.exe`, `pdfium.dll`, `DirectML.dll`, `README.txt`, `licenses\` |
-
-The version comes from `[workspace.package] version` in `Cargo.toml`. To release a new version:
-
-```powershell
-# 1. bump the version in Cargo.toml, e.g. version = "0.3.0", then
-cargo build --release -p pdftomd
-pwsh scripts\package.ps1 -SkipBuild
-
-# 2. tag and push
-git commit -am "chore: release 0.3.0"
-git tag v0.3.0
-git push origin main --tags
-
-# 3. publish dist\PDF2MD-0.3.0-setup.exe and dist\PDF2MD-0.3.0-win-x64.zip as a GitHub release
-gh release create v0.3.0 dist\PDF2MD-0.3.0-setup.exe dist\PDF2MD-0.3.0-win-x64.zip --title "PDF2MD 0.3.0" --generate-notes
-```
-
-Keep the `AppId` in `installer/pdf2md.iss` unchanged between releases, so a new setup upgrades the installed version instead of installing a second copy.
-
-PDFium is found in this order: `PDFTOMD_PDFIUM_DIR`, a `pdfium` folder beside the executable, the executable's folder, then `vendor/pdfium/bin` in the checkout.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for code style and the pull request process.
 
 ## Roadmap
 
 1. Optional high-quality mode with a vision-language OCR model (PaddleOCR-VL).
-2. Code signing for the installer and executable.
 
 ## Contributing
 

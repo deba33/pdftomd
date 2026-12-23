@@ -3,9 +3,9 @@
 #   dist\PDF2MD-<version>-win-x64.zip   portable zip
 #
 # Usage (from the repository root):
-#   pwsh scripts\package.ps1                 # installer and zip
-#   pwsh scripts\package.ps1 -SkipInstaller  # zip only
-#   pwsh scripts\package.ps1 -SkipBuild      # reuse target\release
+#   powershell -ExecutionPolicy Bypass -File scripts\package.ps1                 # installer and zip
+#   powershell -ExecutionPolicy Bypass -File scripts\package.ps1 -SkipInstaller  # zip only
+#   powershell -ExecutionPolicy Bypass -File scripts\package.ps1 -SkipBuild      # reuse target\release
 #
 # Inno Setup is found on PATH, in its default install folders, or through the
 # INNO_SETUP environment variable (the folder containing ISCC.exe).
@@ -19,7 +19,7 @@ Set-Location $root
 
 $pdfium = Join-Path $root "vendor\pdfium\bin\pdfium.dll"
 if (-not (Test-Path $pdfium)) {
-    throw "PDFium is missing. Run 'sh scripts/fetch-pdfium.sh' first."
+    throw "PDFium is missing. Run 'powershell -ExecutionPolicy Bypass -File scripts\fetch-pdfium.ps1' first."
 }
 
 if (-not $SkipBuild) {
