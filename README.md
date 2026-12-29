@@ -164,7 +164,7 @@ The installer can also run unattended:
 
 ```bat
 :: current user, no prompts, with the right-click menu entry
-PDF2MD-0.2.0-setup.exe /VERYSILENT /SUPPRESSMSGBOXES /CURRENTUSER /TASKS="pdfcontextmenu"
+PDF2MD-0.2.1-setup.exe /VERYSILENT /SUPPRESSMSGBOXES /CURRENTUSER /TASKS="pdfcontextmenu"
 
 :: silent uninstall of a current-user install
 "%LOCALAPPDATA%\Programs\PDF2MD\unins000.exe" /VERYSILENT /SUPPRESSMSGBOXES

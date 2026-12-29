@@ -55,6 +55,8 @@ OCR models are downloaded on first use into %LOCALAPPDATA%\PDF2MD\models:
   - PP-OCRv6 small (PaddlePaddle, Apache-2.0)
   - PP-DocLayout_plus-L and SLANet_plus (PaddlePaddle, Apache-2.0), optional
   - pix2text-mfr 1.5 (breezedeus, MIT), optional
+  - PP-OCRv5 language models (PaddlePaddle, Apache-2.0), optional
+  - Tesseract tessdata_best models (Apache-2.0), optional, read with tesseroxide
 
 With a DirectX 12 GPU the models run on it through DirectML; otherwise on the CPU.
 

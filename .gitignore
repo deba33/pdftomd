@@ -6,6 +6,17 @@
 # Release packages (scripts/package.ps1)
 /dist/
 
+# Microsoft Store / MSIX packaging: kept local only
+/store/
+*.msix
+*.msixbundle
+*.msixupload
+*.appx
+*.appxbundle
+*.appxupload
+*.pfx
+*.cer
+
 # Native libraries downloaded by scripts/fetch-pdfium.sh
 /vendor/
 
