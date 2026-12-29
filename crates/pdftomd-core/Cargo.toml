@@ -9,6 +9,7 @@ rust-version.workspace = true
 [dependencies]
 anyhow.workspace = true
 thiserror.workspace = true
+whatlang = "0.18"
 image.workspace = true
 pdfium-render.workspace = true
 

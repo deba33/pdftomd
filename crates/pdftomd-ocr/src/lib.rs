@@ -14,7 +14,8 @@ pub mod layout;
 pub mod rec;
 pub mod session;
 pub mod table;
+pub mod tess;
 
-pub use catalog::{Pack, models_dir};
+pub use catalog::{Language, LanguageSupport, Pack, TessModel, models_dir};
 pub use device::{Acceleration, Device, gpu_name};
 pub use engine::OcrEngine;

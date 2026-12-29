@@ -9,7 +9,9 @@ use anyhow::{Result, anyhow};
 use image::RgbImage;
 use pdftomd_core::analysis::{PageAnalyzer, Region, TableStructure, TextLine};
 
-use crate::catalog::{Pack, is_installed};
+use std::collections::HashMap;
+
+use crate::catalog::{Language, LanguageSupport, Pack, is_installed};
 use crate::det::TextDetector;
 use crate::device::{Acceleration, Device, gpu_name};
 use crate::formula::FormulaRecognizer;
@@ -17,9 +19,38 @@ use crate::layout::LayoutDetector;
 use crate::rec::TextRecognizer;
 use crate::session::{read_yaml, yaml_dict};
 use crate::table::TableRecognizer;
+use crate::tess::TessReader;
 
 /// Lines read with less confidence than this are dropped as noise.
 const MIN_CONFIDENCE: f32 = 0.5;
+/// A language pack is used when its sample score beats the main model's by
+/// this factor.
+const PACK_MARGIN: f32 = 1.1;
+
+/// How well a recogniser read a sample: confidence weighted by the number of
+/// letters and digits it found. A model that cannot read a script returns
+/// near-blank lines, often with high confidence, and so scores close to zero.
+/// Lines in the sample used to pick a model for a page.
+const SAMPLE_LINES: usize = 6;
+
+/// A loaded language model: a PaddleOCR recogniser or a Tesseract model.
+enum LineReader {
+    Paddle(TextRecognizer),
+    Tesseract(Box<TessReader>),
+}
+
+impl LineReader {
+    fn recognize(&mut self, crops: &[RgbImage]) -> Result<Vec<(String, f32)>> {
+        match self {
+            LineReader::Paddle(rec) => rec.recognize(crops),
+            LineReader::Tesseract(tess) => tess.recognize(crops),
+        }
+    }
+}
+
+pub fn sample_score(results: &[(String, f32)]) -> f32 {
+    results.iter().map(|(text, conf)| conf * text.chars().filter(|c| c.is_alphanumeric()).count() as f32).sum()
+}
 
 pub struct OcrEngine {
     dir: PathBuf,
@@ -29,6 +60,11 @@ pub struct OcrEngine {
     math: bool,
     det: Option<TextDetector>,
     rec: Option<TextRecognizer>,
+    /// Installed language packs, and their recognisers once loaded.
+    language_packs: Vec<Pack>,
+    language_rec: HashMap<Pack, LineReader>,
+    /// The language model used for the last page read, if any.
+    last_pack: Option<Pack>,
     layout_model: Option<LayoutDetector>,
     table: Option<TableRecognizer>,
     formula: Option<FormulaRecognizer>,
@@ -45,6 +81,9 @@ impl OcrEngine {
             math: false,
             det: None,
             rec: None,
+            language_packs: Vec::new(),
+            language_rec: HashMap::new(),
+            last_pack: None,
             layout_model: None,
             table: None,
             formula: None,
@@ -59,6 +98,7 @@ impl OcrEngine {
         self.text = is_installed(&self.dir, Pack::Text);
         self.layout = is_installed(&self.dir, Pack::Layout);
         self.math = is_installed(&self.dir, Pack::Math);
+        self.language_packs = Pack::ALL.into_iter().filter(|p| !p.is_core() && is_installed(&self.dir, *p)).collect();
     }
 
     pub fn acceleration(&self) -> Acceleration {
@@ -107,6 +147,7 @@ impl OcrEngine {
     fn unload(&mut self) {
         self.det = None;
         self.rec = None;
+        self.language_rec.clear();
         self.layout_model = None;
         self.table = None;
         self.formula = None;
@@ -125,6 +166,60 @@ impl OcrEngine {
             }
             Err(err) => Err(err),
         }
+    }
+
+    /// The language model used for the last page read, if any (`None`: the
+    /// main model). The app uses it to say a page was read by Tesseract.
+    pub fn last_pack(&self) -> Option<Pack> {
+        self.last_pack
+    }
+
+    /// The reader of an installed language pack, loaded on first use.
+    fn language_recognizer(&mut self, pack: Pack) -> Result<&mut LineReader> {
+        if !self.language_rec.contains_key(&pack) {
+            let reader = match pack {
+                Pack::Tesseract(model) => LineReader::Tesseract(Box::new(TessReader::load(
+                    &self.dir.join("tessdata_best").join(format!("{}.traineddata", model.file())),
+                )?)),
+                _ => {
+                    let dir =
+                        self.dir.join(pack.recognizer_dir().ok_or_else(|| anyhow!("{pack:?} is not a language pack"))?);
+                    let config = read_yaml(&dir.join("inference.yml"))?;
+                    let dict = yaml_dict(&config, "PostProcess")?;
+                    LineReader::Paddle(TextRecognizer::load(&dir.join("inference.onnx"), dict, self.acceleration)?)
+                }
+            };
+            self.language_rec.insert(pack, reader);
+        }
+        Ok(self.language_rec.get_mut(&pack).unwrap())
+    }
+
+    /// Which recogniser to use: the pack for `language` when given and
+    /// installed; otherwise, with language packs installed, the one that
+    /// reads a sample of the lines most confidently (`None` = the main model).
+    fn choose_recognizer(&mut self, crops: &[RgbImage], language: Option<&str>) -> Result<Option<Pack>> {
+        if let Some(code) = language {
+            return Ok(match Language::from_code(code).map(Language::support) {
+                Some(LanguageSupport::Pack(pack)) if self.language_packs.contains(&pack) => Some(pack),
+                _ => None,
+            });
+        }
+        if self.language_packs.is_empty() || crops.is_empty() {
+            return Ok(None);
+        }
+        // The widest lines carry the most text.
+        let mut order: Vec<usize> = (0..crops.len()).collect();
+        order.sort_by_key(|&i| std::cmp::Reverse(crops[i].width()));
+        let sample: Vec<RgbImage> = order.into_iter().take(SAMPLE_LINES).map(|i| crops[i].clone()).collect();
+        let main = sample_score(&self.rec.as_mut().expect("text models loaded").recognize(&sample)?);
+        let mut best = (None, main * PACK_MARGIN);
+        for pack in self.language_packs.clone() {
+            let score = sample_score(&self.language_recognizer(pack)?.recognize(&sample)?);
+            if score > best.1 {
+                best = (Some(pack), score);
+            }
+        }
+        Ok(best.0)
     }
 
     fn text_models(&mut self) -> Result<(&mut TextDetector, &mut TextRecognizer)> {
@@ -151,8 +246,8 @@ impl OcrEngine {
         Ok((self.det.as_mut().unwrap(), self.rec.as_mut().unwrap()))
     }
 
-    fn read_text_once(&mut self, image: &RgbImage) -> Result<Vec<TextLine>> {
-        let (det, rec) = self.text_models()?;
+    fn read_text_once(&mut self, image: &RgbImage, language: Option<&str>) -> Result<Vec<TextLine>> {
+        let (det, _) = self.text_models()?;
         let boxes = det.detect(image)?;
         let crops: Vec<RgbImage> = boxes
             .iter()
@@ -165,11 +260,16 @@ impl OcrEngine {
                 if h as f32 >= 1.5 * w as f32 { image::imageops::rotate270(&crop) } else { crop }
             })
             .collect();
-        let texts = rec.recognize(&crops)?;
+        let choice = self.choose_recognizer(&crops, language)?;
+        self.last_pack = choice;
+        let texts = match choice {
+            Some(pack) => self.language_recognizer(pack)?.recognize(&crops)?,
+            None => self.rec.as_mut().expect("text models loaded").recognize(&crops)?,
+        };
         Ok(boxes
             .into_iter()
             .zip(texts)
-            .filter(|(_, (text, conf))| *conf >= MIN_CONFIDENCE && !text.trim().is_empty())
+            .filter(|(_, (text, conf))| *conf >= MIN_CONFIDENCE && text.chars().any(char::is_alphanumeric))
             .map(|(bbox, (text, confidence))| TextLine { bbox, text, confidence })
             .collect())
     }
@@ -246,8 +346,8 @@ impl PageAnalyzer for OcrEngine {
         self.math
     }
 
-    fn read_text(&mut self, image: &RgbImage) -> Result<Vec<TextLine>> {
-        self.with_cpu_fallback(|e| e.read_text_once(image))
+    fn read_text(&mut self, image: &RgbImage, language: Option<&str>) -> Result<Vec<TextLine>> {
+        self.with_cpu_fallback(|e| e.read_text_once(image, language))
     }
 
     fn detect_layout(&mut self, image: &RgbImage) -> Result<Vec<Region>> {
@@ -269,5 +369,17 @@ impl PageAnalyzer for OcrEngine {
             return Ok(None);
         }
         self.with_cpu_fallback(|e| e.read_formula_once(image))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sample_score;
+
+    #[test]
+    fn blank_but_confident_reads_score_low() {
+        let main = vec![("   .".to_string(), 0.99), ("    .".to_string(), 0.90)];
+        let eslav = vec![("Москва является".to_string(), 0.97), ("столицей".to_string(), 0.98)];
+        assert!(sample_score(&eslav) > 10.0 * sample_score(&main).max(0.1));
     }
 }

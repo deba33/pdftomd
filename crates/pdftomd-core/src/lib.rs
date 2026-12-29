@@ -10,6 +10,7 @@ pub mod convert;
 pub mod extract;
 pub mod file_ops;
 pub mod geometry;
+pub mod language;
 pub mod layout;
 pub mod markdown;
 pub mod model;

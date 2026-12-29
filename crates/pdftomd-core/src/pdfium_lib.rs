@@ -43,8 +43,9 @@ pub fn pdfium() -> Result<Pdfium> {
     match Pdfium::bind_to_system_library() {
         Ok(bindings) => Ok(Pdfium::new(bindings)),
         Err(PdfiumError::PdfiumLibraryBindingsAlreadyInitialized) => Ok(Pdfium::default()),
-        Err(err) => Err(last_error.unwrap_or_else(|| anyhow!("{err:?}")))
-            .context("PDFium library not found; run scripts\\fetch-pdfium.ps1 or place pdfium.dll beside the executable"),
+        Err(err) => Err(last_error.unwrap_or_else(|| anyhow!("{err:?}"))).context(
+            "PDFium library not found; run scripts\\fetch-pdfium.ps1 or place pdfium.dll beside the executable",
+        ),
     }
 }
 

@@ -22,37 +22,36 @@ documents/
 
 ## Features
 
-- Start screen with drag and drop, **Choose PDF…** (Ctrl+O) and recent files.
-- Fast PDF viewer that renders only the visible pages, with zoom.
+- Four simple screens: **Home** (drop a PDF or pick one, plus recent conversions), **Options**, **Converting** and **Done**.
+- Recent conversions list only files whose Markdown still sits beside the PDF; click one to see it again.
 - Reading order with column detection (recursive XY-cut), or the PDF's own order.
 - Headings from font sizes, bold/italic, bullet and numbered lists, code blocks, de-hyphenation, and removal of repeated headers, footers and page numbers.
-- Embedded images saved as PNG or JPEG and linked from the Markdown.
-- **OCR for scanned and photographed pages** with PP-OCRv6 small (50 languages), offered automatically when a PDF has scanned pages.
-- **Tables** found by PP-DocLayout_plus-L and rebuilt as Markdown tables with SLANet_plus, in digital and scanned PDFs (optional models).
-- **Formulas** converted to LaTeX (`$$ … $$`) with pix2text-mfr (optional model); charts and figures without embedded images are cropped from the page.
-- While converting, the page being read is highlighted and the Markdown appears as pages finish.
+- Embedded images saved beside the Markdown and linked from it.
+- **OCR for scanned and photographed pages** with PP-OCRv6 small, offered automatically when a PDF has scanned pages.
+- **Language detection** for every page, and **95 OCR languages** you can search in Settings. English, Chinese, Japanese, Spanish, French and Portuguese use the main model; most others use one of 10 PaddleOCR script models (about 8 MB each): Latin, Cyrillic, East Slavic, Devanagari, Arabic, Korean, Greek, Thai, Tamil and Telugu. One download covers every language in its script. Languages PaddleOCR has no model for (Bengali, Assamese, Malayalam, Kannada, Gujarati, Punjabi, Odia, Sinhala, Hebrew, Georgian, Armenian, Amharic, Burmese, Khmer, Lao, Tibetan and Manipuri) are read by Tesseract models, marked **Basic quality**: good on clean printed pages, weaker on poor scans and photos. On Auto, each scanned page is read with whichever installed model reads it best.
+- **Tables** rebuilt as Markdown tables (PP-DocLayout_plus-L and SLANet_plus) and **formulas** as LaTeX (pix2text-mfr), both optional models.
+- While converting: the region being read on the current page, progress with time left, steps, and a log that can be hidden.
+- Done screen: the PDF beside the raw Markdown, with **Open in** your editor (VS Code, Notepad++, Sublime Text, Notepad, the system default or any program), Copy and Show in folder.
 - Page ranges (`1-5, 8`) and password-protected PDFs.
-- Markdown editor with line numbers and syntax highlighting, a rendered preview, Copy and Show in folder. Edits are saved with Ctrl+S.
-- Progress, time left and Cancel while converting; a log of every step.
-- Light and dark themes (Ctrl+Shift+L), following the system on first run.
+- GPU acceleration through DirectML when a DirectX 12 GPU is present.
 
 ## Keyboard shortcuts
 
 | Keys | Action |
 | --- | --- |
 | Ctrl+O | Open a PDF |
-| Ctrl+Enter | Convert to Markdown |
-| Ctrl+S | Save edits to the Markdown file |
-| Ctrl+W | Close the PDF |
-| Ctrl+Shift+L | Switch light/dark theme |
+| Ctrl+Enter | Convert to Markdown (Options screen) |
+| Alt+Home | Back to Home |
 
 ## OCR models
 
-Models are downloaded once into `%LOCALAPPDATA%\PDF2MD\models` (or `PDFTOMD_MODELS_DIR`), pinned to exact revisions and checked by size and SHA-256. The app offers them when a PDF needs OCR; **Get models…** / **Manage models…** under OCR opens the same dialog.
+Models are downloaded once into `%LOCALAPPDATA%\PDF2MD\models` (or `PDFTOMD_MODELS_DIR`), pinned to exact revisions and checked by size and SHA-256. The app asks for the text model when a PDF needs OCR; everything else is installed from **Settings** (the gear in the title bar).
 
 | Pack | Models | Size | Licence | Used for |
 | --- | --- | --- | --- | --- |
 | Text recognition | PP-OCRv6 small det + rec | ≈ 31 MB | Apache-2.0 | Scanned pages |
+| Languages (optional) | Latin, Cyrillic, East Slavic, Devanagari, Arabic, Korean, Greek, Thai, Tamil and Telugu PP-OCRv5 mobile rec | ≈ 8 MB each (Korean 13 MB) | Apache-2.0 | About 90 languages |
+| Basic-quality languages (optional) | Tesseract `tessdata_best` models, run by [tesseroxide](https://github.com/cafercangundogdu/tesseroxide) (a pure-Rust port of Tesseract) | 4–17 MB each | Apache-2.0 | 17 languages PaddleOCR has no model for |
 | Layout and tables (optional) | PP-DocLayout_plus-L, SLANet_plus | ≈ 138 MB | Apache-2.0 | Tables, figures, titles, headers/footers |
 | Math formulas (optional) | pix2text-mfr 1.5 | ≈ 120 MB | MIT | Formula images → LaTeX |
 
@@ -60,7 +59,7 @@ Models run with ONNX Runtime on the computer itself; no document leaves it.
 
 ### GPU acceleration
 
-When the computer has a DirectX 12 GPU (NVIDIA, AMD or Intel, on Windows 10 or 11), the models run on it through DirectML; otherwise they run on the CPU. Nothing needs installing: the GPU is detected when the app starts, and a model that can't run on the GPU falls back to the CPU automatically. **Use the GPU when available** in the models dialog turns it off. The status bar shows which device is in use.
+When the computer has a DirectX 12 GPU (NVIDIA, AMD or Intel, on Windows 10 or 11), the models run on it through DirectML; otherwise they run on the CPU. Nothing needs installing: the GPU is detected when the app starts, and a model that can't run on the GPU falls back to the CPU automatically. **Use the GPU when available** in Settings turns it off. The status bar shows which device is in use.
 
 The GPU pays off on longer documents: on an RTX 4050 laptop, 60 pages with tables converted in 29 s on the GPU against 42 s on the CPU, while very short jobs are dominated by the GPU's one-time setup (about 4 s).
 
@@ -82,11 +81,11 @@ flowchart LR
 | --- | --- |
 | `crates/pdftomd-core` | PDF loading, text and image extraction, reading order, Markdown rendering, applying OCR/layout results, validation |
 | `crates/pdftomd-ocr` | Model catalogue and downloads; ONNX inference for text detection/recognition, layout, table structure and formulas |
-| `crates/pdftomd-app` | The desktop window: title bar, options, PDF viewer, editor/preview, models dialog, log, status, themes |
+| `crates/pdftomd-app` | The desktop window: the Home, Options, Converting and Done screens, Settings, the PDF viewer and Markdown view |
 | `installer/` | Inno Setup script for the Windows installer |
 | `scripts/` | PDFium download and packaging |
 
-The UI design lives in `.design/ui_design.figcraft` (FigCraft), with light and dark versions of every screen.
+The UI follows the dark design in `.design/ui_design.figcraft` (FigCraft, page "v2 — Dark").
 
 ## Building from source
 

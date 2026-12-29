@@ -57,6 +57,8 @@ pub struct ConvertOptions {
     pub overwrite: bool,
     /// Look for tables, formulas and figures with the layout model, when installed.
     pub detect_layout: bool,
+    /// Language code (e.g. "hi") to read every page in; `None` detects it per page.
+    pub language: Option<String>,
 }
 
 impl Default for ConvertOptions {
@@ -69,6 +71,7 @@ impl Default for ConvertOptions {
             ocr_mode: OcrMode::default(),
             overwrite: false,
             detect_layout: true,
+            language: None,
         }
     }
 }
@@ -101,15 +104,35 @@ pub struct Progress {
     pub focus: Option<Focus>,
     /// Markdown of the pages converted so far.
     pub preview: Option<Arc<str>>,
+    /// `(tables, formulas)` recognised so far.
+    pub found: Option<(usize, usize)>,
+    /// The document's language, once known (e.g. "English").
+    pub language: Option<String>,
 }
 
 impl Progress {
     pub fn info(message: impl Into<String>) -> Self {
-        Self { level: LogLevel::Info, message: message.into(), pages: None, focus: None, preview: None }
+        Self {
+            level: LogLevel::Info,
+            message: message.into(),
+            pages: None,
+            focus: None,
+            preview: None,
+            found: None,
+            language: None,
+        }
     }
 
     pub fn warning(message: impl Into<String>) -> Self {
-        Self { level: LogLevel::Warning, message: message.into(), pages: None, focus: None, preview: None }
+        Self {
+            level: LogLevel::Warning,
+            message: message.into(),
+            pages: None,
+            focus: None,
+            preview: None,
+            found: None,
+            language: None,
+        }
     }
 }
 

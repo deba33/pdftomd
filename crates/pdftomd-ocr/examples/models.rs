@@ -13,12 +13,11 @@ fn main() -> anyhow::Result<()> {
     match args.first().map(String::as_str) {
         Some("download") => {
             for name in &args[1..] {
-                let pack = match name.as_str() {
-                    "text" => Pack::Text,
-                    "layout" => Pack::Layout,
-                    "math" => Pack::Math,
-                    other => anyhow::bail!("unknown pack {other}"),
-                };
+                // Pack names as in the Pack enum, any case: text, layout, latin, eslav, …
+                let pack = Pack::ALL
+                    .into_iter()
+                    .find(|p| format!("{p:?}").eq_ignore_ascii_case(name))
+                    .ok_or_else(|| anyhow::anyhow!("unknown pack {name}"))?;
                 let cancel = AtomicBool::new(false);
                 let mut last = 0;
                 pdftomd_ocr::download::download_pack(&dir, pack, &cancel, |p| {

@@ -27,9 +27,12 @@ pub struct RecentFile {
 pub struct Store {
     #[serde(default)]
     pub recent: Vec<RecentFile>,
-    /// `"light"` or `"dark"`; absent means follow the system.
+    /// Show the log while converting (default on).
     #[serde(default)]
-    pub theme: Option<String>,
+    pub log_visible: Option<bool>,
+    /// Editor for "Open in …": see `editors::EditorChoice::key`.
+    #[serde(default)]
+    pub editor: Option<String>,
     /// Run OCR models on the GPU when one is available (default on).
     #[serde(default)]
     pub use_gpu: Option<bool>,
@@ -72,6 +75,18 @@ impl Store {
         };
         self.recent.insert(0, RecentFile { path: path.to_path_buf(), when: now(), status });
         self.recent.truncate(MAX_RECENT);
+    }
+}
+
+impl Store {
+    /// Recent conversions whose PDF and Markdown both still sit in the same
+    /// folder, newest first.
+    pub fn converted_recents(&self) -> Vec<RecentFile> {
+        self.recent
+            .iter()
+            .filter(|r| r.status != RecentStatus::Opened && r.path.is_file() && r.path.with_extension("md").is_file())
+            .cloned()
+            .collect()
     }
 }
 
@@ -126,9 +141,29 @@ mod tests {
 
     #[test]
     fn older_state_files_still_load() {
+        // 0.2.0 files had a "theme" key; it is ignored now.
         let store: Store = serde_json::from_str(r#"{"recent": [], "theme": "dark"}"#).unwrap();
         assert_eq!(store.use_gpu, None);
-        assert_eq!(store.theme.as_deref(), Some("dark"));
+        assert_eq!(store.editor, None);
+    }
+
+    #[test]
+    fn recents_need_both_pdf_and_markdown() {
+        let dir = std::env::temp_dir().join(format!("pdftomd-recents-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let both = dir.join("both.pdf");
+        let pdf_only = dir.join("pdf-only.pdf");
+        std::fs::write(&both, b"%PDF-").unwrap();
+        std::fs::write(both.with_extension("md"), b"# x").unwrap();
+        std::fs::write(&pdf_only, b"%PDF-").unwrap();
+
+        let mut store = Store::default();
+        store.touch(&pdf_only, RecentStatus::Converted);
+        store.touch(&both, RecentStatus::Converted);
+        store.touch(&dir.join("gone.pdf"), RecentStatus::Converted);
+        let shown: Vec<_> = store.converted_recents().into_iter().map(|r| r.path).collect();
+        assert_eq!(shown, vec![both]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

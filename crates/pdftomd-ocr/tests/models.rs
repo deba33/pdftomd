@@ -132,7 +132,7 @@ fn reads_text_from_a_rendered_page() {
     let pdfium = pdfium().unwrap();
     let doc = pdfium.load_pdf_from_file(&pdf, None).unwrap();
     let image = render_page(&doc.pages().get(0).unwrap()).unwrap();
-    let lines = engine.read_text(&image.image).unwrap();
+    let lines = engine.read_text(&image.image, None).unwrap();
     let all: String = lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>().join("\n");
     println!("{all}");
     assert!(squash(&all).contains("helloocrworld"), "{all}");
@@ -233,11 +233,11 @@ fn gpu_and_cpu_read_the_same_text() {
     let image = render_page(&doc.pages().get(0).unwrap()).unwrap();
 
     let t = std::time::Instant::now();
-    let on_cpu = cpu.read_text(&image.image).unwrap();
+    let on_cpu = cpu.read_text(&image.image, None).unwrap();
     let cpu_time = t.elapsed();
-    let _ = gpu.read_text(&image.image).unwrap(); // first run compiles GPU kernels
+    let _ = gpu.read_text(&image.image, None).unwrap(); // first run compiles GPU kernels
     let t = std::time::Instant::now();
-    let on_gpu = gpu.read_text(&image.image).unwrap();
+    let on_gpu = gpu.read_text(&image.image, None).unwrap();
     let gpu_time = t.elapsed();
     println!("{name}: CPU {cpu_time:?}, GPU {gpu_time:?} ({})", gpu.describe());
 
@@ -255,7 +255,93 @@ fn cpu_only_never_uses_the_gpu() {
     let Some(mut engine) = engine_with(Pack::Text) else { return };
     engine.set_acceleration(Acceleration::CpuOnly);
     let image = image::RgbImage::from_pixel(400, 100, image::Rgb([255, 255, 255]));
-    engine.read_text(&image).unwrap();
+    engine.read_text(&image, None).unwrap();
     assert_eq!(engine.device(), Some(Device::Cpu));
     assert_eq!(engine.device_label(), "CPU");
+}
+
+/// A scan of Russian text set in Arial (shipped with Windows).
+fn write_russian_scan(path: &Path) -> bool {
+    let font_path = Path::new(r"C:\Windows\Fonts\arial.ttf");
+    if !font_path.exists() {
+        return false;
+    }
+    let source = scratch("russian-source.pdf");
+    {
+        let pdfium = pdfium().unwrap();
+        let mut doc = pdfium.create_new_pdf().unwrap();
+        let font = doc.fonts_mut().load_true_type_from_file(font_path, true).unwrap();
+        let mut page = doc.pages_mut().create_page_at_end(PdfPagePaperSize::a4()).unwrap();
+        let lines = [
+            "Москва является столицей России.",
+            "Это один из крупнейших городов мира",
+            "по численности населения и площади.",
+        ];
+        for (i, line) in lines.iter().enumerate() {
+            page.objects_mut()
+                .create_text_object(pt(72.0), pt(720.0 - i as f32 * 30.0), *line, font, pt(18.0))
+                .unwrap();
+        }
+        drop(page);
+        doc.save_to_file(&source).unwrap();
+    }
+    write_scanned_pdf(&source, path);
+    true
+}
+
+#[test]
+fn reads_and_detects_russian() {
+    let Some(mut engine) = engine_with(Pack::Text) else { return };
+    let scan = scratch("russian-scan.pdf");
+    if !write_russian_scan(&scan) {
+        eprintln!("skipped: Arial not found");
+        return;
+    }
+    let mut languages = Vec::new();
+    let options = ConvertOptions { overwrite: true, detect_layout: false, ..Default::default() };
+    let out = convert_file(&scan, &options, Some(&mut engine), Arc::new(AtomicBool::new(false)), |p| {
+        languages.extend(p.language);
+    })
+    .unwrap();
+    println!("{}\nlanguages: {languages:?}", out.markdown);
+    assert!(squash(&out.markdown).contains("москва"), "{}", out.markdown);
+    assert_eq!(languages, vec!["Russian".to_string()]);
+
+    // Forcing Russian uses the East Slavic pack when it is installed.
+    if is_installed(&models(), Pack::Eslav) {
+        let pdfium = pdfium().unwrap();
+        let doc = pdfium.load_pdf_from_file(&scan, None).unwrap();
+        let image = render_page(&doc.pages().get(0).unwrap()).unwrap();
+        let lines = engine.read_text(&image.image, Some("ru")).unwrap();
+        let text: String = lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>().join(" ");
+        println!("eslav: {text}");
+        assert!(squash(&text).contains("москва"), "{text}");
+    }
+}
+
+#[test]
+fn reads_bengali_with_tesseract() {
+    let Some(mut engine) = engine_with(Pack::Text) else { return };
+    let bengali = Pack::Tesseract(pdftomd_ocr::TessModel::Bengali);
+    if !is_installed(&models(), bengali) {
+        eprintln!("skipped: the Bengali Tesseract model is not installed in {}", models().display());
+        return;
+    }
+    let page = image::open(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/bengali-page.png")).unwrap().to_rgb8();
+    let read = |engine: &mut OcrEngine, language| {
+        let lines = engine.read_text(&page, language).unwrap();
+        lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>().join("\n")
+    };
+
+    let chosen = read(&mut engine, Some("bn"));
+    println!("bn:\n{chosen}");
+    assert_eq!(engine.last_pack(), Some(bengali));
+    for words in ["আমার সোনার বাংলা", "তোমার আকাশ", "বাঁশি"] {
+        assert!(chosen.contains(words), "missing {words}:\n{chosen}");
+    }
+
+    // On Auto the Tesseract model wins: the other models cannot read Bengali.
+    let auto = read(&mut engine, None);
+    assert_eq!(engine.last_pack(), Some(bengali), "{auto}");
+    assert!(auto.contains("সোনার বাংলা"), "{auto}");
 }

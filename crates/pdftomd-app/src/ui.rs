@@ -1,5 +1,6 @@
-//! Small building blocks shared by the views: buttons, segmented controls and
-//! section headings, styled after the design's components.
+//! Building blocks shared by the screens, matching the v2 design's
+//! components: Button, Segment, Field, checkbox, progress bar, chips, the
+//! PDF badge and the app mark.
 
 use std::rc::Rc;
 
@@ -15,24 +16,23 @@ pub enum ButtonStyle {
     Ghost,
 }
 
-/// A text button. `full_width` stretches it to its container.
+/// A text button (design component "Button").
 pub fn button(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     style: ButtonStyle,
-    palette: &Palette,
+    p: &Palette,
 ) -> Stateful<Div> {
-    let p = palette;
     let base = div()
         .id(id)
         .flex()
         .flex_none()
         .items_center()
         .justify_center()
-        .gap(px(6.))
-        .px(px(if style == ButtonStyle::Ghost { 10. } else { 14. }))
-        .py(px(7.))
-        .rounded(px(6.))
+        .gap(px(8.))
+        .px(px(if style == ButtonStyle::Ghost { 12. } else { 16. }))
+        .py(px(9.))
+        .rounded(px(8.))
         .text_size(px(13.))
         .font_weight(FontWeight::SEMIBOLD)
         .cursor_pointer()
@@ -44,39 +44,36 @@ pub fn button(
         }
         ButtonStyle::Secondary => {
             let hover = p.hover;
-            base.bg(p.surface).border_1().border_color(p.border_strong).text_color(p.text).hover(move |s| s.bg(hover))
+            base.bg(p.raised).border_1().border_color(p.border_strong).text_color(p.text).hover(move |s| s.bg(hover))
         }
         ButtonStyle::Ghost => {
-            let hover = p.hover;
-            base.text_color(p.text_secondary).hover(move |s| s.bg(hover))
+            let (hover, text) = (p.hover, p.text);
+            base.text_color(p.text_secondary).hover(move |s| s.bg(hover).text_color(text))
         }
     }
 }
 
-/// Makes a button look and act disabled.
-pub fn disabled(button: Stateful<Div>, is_disabled: bool) -> Stateful<Div> {
-    if is_disabled { button.opacity(0.4).cursor_default() } else { button }
-}
-
-/// A segmented control. `on_select` receives the index of the clicked option.
+/// A segmented control (design component "Segment"). `on_select` receives
+/// the index of the clicked option.
 pub fn segmented(
     id: impl Into<SharedString>,
     options: &[&'static str],
     selected: usize,
     enabled: bool,
-    palette: &Palette,
+    p: &Palette,
     on_select: impl Fn(usize, &mut Window, &mut App) + 'static,
 ) -> Div {
     let id: SharedString = id.into();
     let on_select = Rc::new(on_select);
-    let p = palette;
     div()
         .flex()
         .w_full()
         .gap(px(2.))
         .p(px(3.))
-        .rounded(px(7.))
-        .bg(p.track)
+        .rounded(px(8.))
+        .bg(p.bg)
+        .border_1()
+        .border_color(p.border)
         .when(!enabled, |d| d.opacity(0.45))
         .children(options.iter().enumerate().map(|(i, label)| {
             let is_selected = i == selected;
@@ -87,20 +84,10 @@ pub fn segmented(
                 .flex_1()
                 .flex()
                 .justify_center()
-                .py(px(5.))
-                .rounded(px(5.))
+                .py(px(7.))
+                .rounded(px(6.))
                 .text_size(px(12.))
-                .when(is_selected, |d| {
-                    d.bg(p.segment_selected).text_color(p.text).font_weight(FontWeight::SEMIBOLD).shadow(vec![
-                        BoxShadow {
-                            color: hsla(0., 0., 0., 0.12),
-                            offset: point(px(0.), px(1.)),
-                            blur_radius: px(2.),
-                            spread_radius: px(0.),
-                            inset: false,
-                        },
-                    ])
-                })
+                .when(is_selected, |d| d.bg(p.border).text_color(p.text).font_weight(FontWeight::SEMIBOLD))
                 .when(!is_selected, |d| d.text_color(p.text_muted))
                 .when(enabled && !is_selected, |d| d.cursor_pointer().hover(move |s| s.bg(hover)))
                 .when(enabled, |d| d.on_click(move |_, window, cx| on_select(i, window, cx)))
@@ -108,18 +95,104 @@ pub fn segmented(
         }))
 }
 
-/// Upper-case section heading used in the sidebar.
-pub fn section_heading(text: &'static str, palette: &Palette) -> Div {
-    div().text_size(px(11.)).font_weight(FontWeight::SEMIBOLD).text_color(palette.text_subtle).child(text)
+/// A form label above a control.
+pub fn label(text: impl Into<SharedString>, p: &Palette) -> Div {
+    div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(text.into())
 }
 
-/// Small helper text under a control.
-pub fn help_text(text: impl Into<SharedString>, palette: &Palette) -> Div {
-    div().text_size(px(11.)).line_height(px(16.)).text_color(palette.text_subtle).child(text.into())
+/// Upper-case section heading (settings dialog).
+pub fn section_heading(text: &'static str, p: &Palette) -> Div {
+    div().text_size(px(11.)).font_weight(FontWeight::SEMIBOLD).text_color(p.text_subtle).child(text)
+}
+
+/// A static field that looks like the design's Field component, used for
+/// pickers that open a menu.
+pub fn field(id: impl Into<ElementId>, value: impl Into<SharedString>, chevron: bool, p: &Palette) -> Stateful<Div> {
+    let hover = p.border_strong;
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .w_full()
+        .px(px(12.))
+        .py(px(9.))
+        .rounded(px(8.))
+        .bg(p.bg)
+        .border_1()
+        .border_color(p.border_strong)
+        .text_size(px(13.))
+        .text_color(p.text)
+        .cursor_pointer()
+        .hover(move |s| s.border_color(hover))
+        .child(div().flex_1().min_w_0().truncate().child(value.into()))
+        .when(chevron, |d| d.child(div().text_color(p.text_subtle).child("⌄")))
+}
+
+/// A square checkbox.
+pub fn checkbox(checked: bool, p: &Palette) -> Div {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(18.))
+        .rounded(px(4.))
+        .border_1()
+        .border_color(if checked { p.accent } else { p.border_strong })
+        .when(checked, |d| {
+            d.bg(p.accent).text_color(p.on_accent).text_size(px(11.)).font_weight(FontWeight::BOLD).child("✓")
+        })
+}
+
+/// A rounded progress bar; `fraction` is clamped to 0..1.
+pub fn progress_bar(fraction: f32, height: f32, p: &Palette) -> Div {
+    div()
+        .h(px(height))
+        .w_full()
+        .rounded(px(height / 2.))
+        .bg(p.border)
+        .overflow_hidden()
+        .child(div().h_full().w(relative(fraction.clamp(0.01, 1.0))).rounded(px(height / 2.)).bg(p.accent))
+}
+
+/// A small rounded label.
+pub fn chip(text: impl Into<SharedString>, fg: Hsla, bg: Hsla) -> Div {
+    div().flex_none().px(px(9.)).py(px(3.)).rounded(px(10.)).bg(bg).text_size(px(11.)).text_color(fg).child(text.into())
+}
+
+/// The amber "Basic quality" tag of languages read by Tesseract.
+pub fn basic_chip(p: &Palette) -> Div {
+    div()
+        .flex_none()
+        .px(px(7.))
+        .py(px(2.))
+        .rounded(px(4.))
+        .bg(p.warning_soft)
+        .text_size(px(10.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(p.warning)
+        .child("Basic quality")
+}
+
+/// The note explaining "Basic quality", e.g. "Read by Tesseract: good on …".
+pub fn basic_note(text: impl Into<SharedString>, p: &Palette) -> Div {
+    div()
+        .flex()
+        .items_start()
+        .gap(px(8.))
+        .px(px(10.))
+        .py(px(8.))
+        .rounded(px(8.))
+        .bg(p.warning_soft.opacity(0.2))
+        .border_1()
+        .border_color(p.warning_soft)
+        .child(div().mt(px(1.)).child(basic_chip(p)))
+        .child(div().flex_1().text_size(px(12.)).text_color(p.text_secondary).child(text.into()))
 }
 
 /// The red "PDF" file badge.
-pub fn pdf_badge(width: f32, height: f32, muted: bool, palette: &Palette) -> Div {
+pub fn pdf_badge(width: f32, height: f32, p: &Palette) -> Div {
     div()
         .flex()
         .flex_col()
@@ -129,30 +202,52 @@ pub fn pdf_badge(width: f32, height: f32, muted: bool, palette: &Palette) -> Div
         .w(px(width))
         .h(px(height))
         .pb(px(height * 0.15))
-        .rounded(px(4.))
-        .bg(if muted { palette.placeholder } else { palette.danger_soft })
-        .text_size(px((width * 0.28).max(7.)))
+        .rounded(px(5.))
+        .bg(p.danger_soft)
+        .text_size(px((width * 0.27).max(7.)))
         .font_weight(FontWeight::BOLD)
-        .text_color(if muted { palette.text_subtle } else { palette.danger })
+        .text_color(p.danger)
         .child("PDF")
 }
 
 /// The green "M" app mark.
-pub fn app_mark(size: f32, palette: &Palette) -> Div {
+pub fn app_mark(size: f32, p: &Palette) -> Div {
     div()
         .flex()
         .flex_none()
         .items_center()
         .justify_center()
         .size(px(size))
-        .rounded(px(size * 0.25))
-        .bg(palette.accent)
-        .text_color(palette.on_accent)
-        .text_size(px(size * 0.55))
+        .rounded(px(size * 0.26))
+        .bg(p.brand)
+        .text_color(p.on_accent)
+        .text_size(px(size * 0.53))
         .font_weight(FontWeight::BOLD)
         .child("M")
 }
 
+/// A bordered card (options, progress, settings).
+pub fn card(p: &Palette) -> Div {
+    div().flex().flex_col().rounded(px(14.)).bg(p.card).border_1().border_color(p.border)
+}
+
 pub fn mono() -> SharedString {
     MONO_FONT.into()
+}
+
+/// "12.3 MB" / "138 MB".
+pub fn megabytes(bytes: u64) -> String {
+    let mb = bytes as f64 / 1_000_000.0;
+    if mb >= 100.0 { format!("{mb:.0} MB") } else { format!("{mb:.1} MB") }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::megabytes;
+
+    #[test]
+    fn megabyte_labels() {
+        assert_eq!(megabytes(31_040_000), "31.0 MB");
+        assert_eq!(megabytes(137_520_000), "138 MB");
+    }
 }

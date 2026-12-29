@@ -66,7 +66,9 @@ pub trait PageAnalyzer: Send {
     fn can_read_tables(&self) -> bool;
     fn can_read_formulas(&self) -> bool;
 
-    fn read_text(&mut self, image: &RgbImage) -> anyhow::Result<Vec<TextLine>>;
+    /// Reads the text in `image`. `language` (e.g. "hi") picks the matching
+    /// recognition model; `None` lets the analyser choose.
+    fn read_text(&mut self, image: &RgbImage, language: Option<&str>) -> anyhow::Result<Vec<TextLine>>;
     fn detect_layout(&mut self, image: &RgbImage) -> anyhow::Result<Vec<Region>>;
     /// Structure of the table shown in `image` (a crop of one table).
     fn read_table(&mut self, image: &RgbImage) -> anyhow::Result<Option<TableStructure>>;

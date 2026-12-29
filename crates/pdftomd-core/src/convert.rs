@@ -13,6 +13,7 @@ use crate::analysis::PageAnalyzer;
 use crate::extract::{PageContent, extract_page};
 use crate::file_ops::markdown_output_path;
 use crate::geometry::Rect;
+use crate::language::{self, LanguageTally};
 use crate::layout::{self, Block};
 use crate::markdown::{PageBlocks, render_document};
 use crate::model::{ConvertError, ConvertOptions, ConvertOutput, Focus, ImageFormat, OcrMode, Progress, ReadingOrder};
@@ -74,6 +75,7 @@ pub fn convert_file(
     let mut ocr_pages = Vec::new();
     let (mut tables, mut formulas) = (0, 0);
     let mut last_preview = Instant::now();
+    let mut languages = LanguageTally::default();
 
     for (done, &number) in selected.iter().enumerate() {
         if cancel.load(Ordering::Relaxed) {
@@ -103,7 +105,7 @@ pub fn convert_file(
             let full = Rect::new(0.0, 0.0, 1.0, 1.0);
             if run_ocr {
                 progress(focus_progress(number, full, "Reading text"));
-                match analyzer.read_text(&page_image.image) {
+                match analyzer.read_text(&page_image.image, options.language.as_deref()) {
                     Ok(lines) => {
                         recognize::apply_ocr(&mut content, lines, &page_image);
                         ocr_pages.push(number);
@@ -140,9 +142,17 @@ pub fn convert_file(
             }
         }
 
+        let page_text: String = content.lines.iter().map(|l| l.text()).collect::<Vec<_>>().join(" ");
+        if let Some(changed) = language::detect(&page_text).and_then(|l| languages.add(l)) {
+            progress(Progress {
+                language: Some(changed.name.to_string()),
+                ..Progress::info(format!("Language: {}", changed.name))
+            });
+        }
         pages.push(content);
         let mut report = Progress {
             pages: Some((done as u32 + 1, selected.len() as u32)),
+            found: Some((tables, formulas)),
             ..Progress::info(if run_ocr {
                 format!("Read page {number} with OCR")
             } else {
@@ -164,6 +174,11 @@ pub fn convert_file(
             pages_without_text.len(),
             join_numbers(&pages_without_text)
         )));
+    }
+
+    if let Some(lang) = languages.top() {
+        let (share, detected) = languages.share();
+        progress(Progress::info(format!("Language: {} ({share} of {detected} pages)", lang.name)));
     }
 
     // Save images, then lay out and write the Markdown.

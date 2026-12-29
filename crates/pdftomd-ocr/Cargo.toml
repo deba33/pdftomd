@@ -17,6 +17,7 @@ serde_json = "1"
 serde_yaml = "0.9"
 sha2 = "0.10"
 ureq = "3"
+tesseroxide = "0.1"
 
 [target.'cfg(windows)'.dependencies]
 ort = { version = "=2.0.0-rc.15", features = ["directml"] }
