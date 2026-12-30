@@ -1,8 +1,18 @@
-<div align="center">
-  <img src="assets/icons/128x128.png" alt="PDF2MD logo" width="96" height="96">
-  <h1>PDF2MD</h1>
-  <p>A native Windows desktop app that converts PDF documents into Markdown, locally.</p>
-</div>
+<p align="center">
+  <img src="assets/icons/128x128.png" alt="PDF2MD logo" width="128" height="128">
+</p>
+
+<h1 align="center">PDF2MD</h1>
+
+<p align="center">
+    A native Windows desktop app that converts PDF documents into Markdown, locally.
+</p>
+
+<p align="center">
+<a href="https://get.microsoft.com/installer/download/9np0t8p0rr98?referrer=appbadge" target="_self" >
+	<img src="https://get.microsoft.com/images/en-us%20light.svg" width="200"/>
+</a>
+</p>
 
 ## Overview
 
